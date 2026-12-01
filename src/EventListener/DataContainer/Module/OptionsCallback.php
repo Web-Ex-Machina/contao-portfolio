@@ -1,22 +1,27 @@
 <?php
 
+declare(strict_types=1);
+
 namespace WEM\PortfolioBundle\EventListener\DataContainer\Module;
 
 use Contao\Controller;
 use Contao\CoreBundle\DependencyInjection\Attribute\AsCallback;
-use Contao\Database;
 use Contao\DataContainer;
 use Contao\Message;
-use Contao\Model\Collection;
+use Doctrine\DBAL\Connection;
+use WEM\PortfolioBundle\Controller\Frontend\FiltersModuleController;
+use WEM\PortfolioBundle\Controller\Frontend\RemoteFiltersModuleController;
 use WEM\PortfolioBundle\Model\PortfolioFeed;
-use WEM\PortfolioBundle\Model\PortfolioFeedAttribute;
 use WEM\PortfolioBundle\Wrapper\PortfolioApi;
+use WEM\UtilsBundle\Classes\Encryption;
 use WEM\UtilsBundle\Classes\StringUtil;
 
 class OptionsCallback
 {
     public function __construct(
-    ) { 
+        private readonly Connection $connection,
+        private readonly Encryption $encryption,
+    ) {
     }
 
     #[AsCallback(table: 'tl_module', target: 'fields.wem_portfolio_template.options')]
@@ -49,8 +54,8 @@ class OptionsCallback
         $fields = [];
 
         foreach ($GLOBALS['TL_DCA']['tl_wem_portfolio']['fields'] as $k => $v) {
-            if (!empty($v['eval']) && array_key_exists('wemIsFilter', $v['eval']) && true === $v['eval']['wemIsFilter']) {
-                $fields[$k] = \sprintf('%s (%s)', $v['label'][0] ?: $k, $k);
+            if (true === ($v['eval']['wemIsFilter'] ?? false)) {
+                $fields[$k] = \sprintf('%s (%s)', ($v['label'][0] ?? null) ?: $k, $k);
             }
         }
 
@@ -60,36 +65,25 @@ class OptionsCallback
     #[AsCallback(table: 'tl_module', target: 'fields.wem_portfolio_filters_module.options')]
     public function getFiltersModules(DataContainer|null $dc = null): array
     {
-        $arrModules = [];
-        $objModule = Database::getInstance()->execute('SELECT id, name FROM tl_module WHERE type = "wem_portfolio_filters" ORDER BY name');
-
-        if (!$objModule || 0 === $objModule->count()) {
-            return $arrModules;
-        }
-
-        while ($objModule->next()) {
-            $arrModules[$objModule->id] = $objModule->name;
-        }
-
-        return $arrModules;
+        return $this->getModulesByType(FiltersModuleController::TYPE);
     }
 
     #[AsCallback(table: 'tl_module', target: 'fields.wem_portfolio_remote_feeds.options')]
     public function getRemoteFeeds(DataContainer|null $dc = null): array
     {
-        $api = $this->getApi($dc);
-
-        if (!$api) {
+        if (!$api = $this->getApi($dc)) {
             return [];
         }
 
         $feeds = $api->getFeeds();
 
-        if (empty($feeds)) {
+        if ([] === $feeds) {
             Message::addInfo('No remote feeds were found');
 
             return [];
         }
+
+        $options = [];
 
         foreach ($feeds as $f) {
             $options[$f['id']] = $f['title'];
@@ -101,38 +95,25 @@ class OptionsCallback
     #[AsCallback(table: 'tl_module', target: 'fields.wem_portfolio_remote_filters.options')]
     public function getRemoteFiltersOptions(DataContainer|null $dc = null): array
     {
-        $api = $this->getApi($dc);
-
-        if (!$api) {
+        if (!$api = $this->getApi($dc)) {
             return [];
         }
 
-        if (!$dc->activeRecord->wem_portfolio_remote_feeds) {
+        $feeds = StringUtil::deserialize($dc->activeRecord->wem_portfolio_remote_feeds, true);
+
+        if ([] === $feeds) {
             Message::addInfo('Configuration is missing: select feeds first');
 
             return [];
         }
 
         $options = [];
-        $feeds = $dc->activeRecord->wem_portfolio_remote_feeds;
-
-        if (!is_array($feeds)) {
-            $feeds = StringUtil::deserialize($feeds);
-        }
 
         foreach ($feeds as $f) {
-            $attributes = $api->getAttributes($f);
-
-            if (!$attributes || !is_array($attributes)) {
-                continue;
-            }
-
-            foreach ($attributes as $a) {
-                if (!$a['isFilter']) {
-                    continue;
+            foreach ($api->getAttributes((int) $f) as $attribute) {
+                if ($attribute->isFilter) {
+                    $options[$attribute->name] = $attribute->label;
                 }
-
-                $options[$a['name']] = $a['label'];
             }
         }
 
@@ -142,32 +123,27 @@ class OptionsCallback
     #[AsCallback(table: 'tl_module', target: 'fields.wem_portfolio_remote_filters_module.options')]
     public function getRemoteFiltersModules(DataContainer|null $dc = null): array
     {
-        $arrModules = [];
-        $objModule = Database::getInstance()->execute('SELECT id, name FROM tl_module WHERE type = "wem_portfolio_remote_filters" ORDER BY name');
+        return $this->getModulesByType(RemoteFiltersModuleController::TYPE);
+    }
 
-        if (!$objModule || 0 === $objModule->count()) {
-            return $arrModules;
-        }
-
-        while ($objModule->next()) {
-            $arrModules[$objModule->id] = $objModule->name;
-        }
-
-        return $arrModules;
+    private function getModulesByType(string $type): array
+    {
+        return $this->connection->fetchAllKeyValue('SELECT id, name FROM tl_module WHERE type = ? ORDER BY name', [$type]);
     }
 
     private function getApi(DataContainer|null $dc = null): ?PortfolioApi
     {
         // Return empty if no url or no apikey are defined
-        if (!$dc->activeRecord->wem_portfolio_remote_url || !$dc->activeRecord->wem_portfolio_remote_apikey) {
+        if (!$dc?->activeRecord?->wem_portfolio_remote_url || !$dc->activeRecord->wem_portfolio_remote_apikey) {
             Message::addInfo('Configuration is missing: remote url and/or api key');
 
             return null;
         }
 
+        // The active record contains the encrypted values
         return new PortfolioApi(
-            $dc->activeRecord->wem_portfolio_remote_url,
-            $dc->activeRecord->wem_portfolio_remote_apikey,
+            (string) $this->encryption->decrypt_b64($dc->activeRecord->wem_portfolio_remote_url),
+            (string) $this->encryption->decrypt_b64($dc->activeRecord->wem_portfolio_remote_apikey),
         );
     }
 }

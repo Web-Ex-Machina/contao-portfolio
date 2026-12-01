@@ -14,28 +14,12 @@ declare(strict_types=1);
 
 namespace WEM\PortfolioBundle\Controller\Frontend;
 
-use Contao\BackendTemplate;
 use Contao\CoreBundle\DependencyInjection\Attribute\AsFrontendModule;
-use Contao\CoreBundle\Exception\PageNotFoundException;
-use Contao\CoreBundle\Routing\ContentUrlGenerator;
-use Contao\CoreBundle\Routing\ResponseContext\HtmlHeadBag\HtmlHeadBag;
-use Contao\CoreBundle\Routing\ResponseContext\JsonLd\ContaoPageSchema;
-use Contao\CoreBundle\Routing\ResponseContext\JsonLd\JsonLdManager;
-use Contao\CoreBundle\Util\UrlUtil;
-use Contao\Environment;
-use Contao\Input;
-use Contao\PageModel;
-use Contao\System;
-use Contao\Template;
-use Symfony\Component\HttpFoundation\Request;
-use Symfony\Component\HttpFoundation\Response;
 use WEM\PortfolioBundle\Model\Portfolio;
-use WEM\PortfolioBundle\Model\PortfolioFeed;
-use WEM\PortfolioBundle\Model\PortfolioL10n;
 use WEM\UtilsBundle\Classes\StringUtil;
 
 #[AsFrontendModule(
-    RemoteReaderModuleController::TYPE, 
+    RemoteReaderModuleController::TYPE,
     category: 'wem_portfolio',
     template: 'mod_wem_portfolio_reader'
 )]
@@ -43,23 +27,31 @@ class RemoteReaderModuleController extends ReaderModuleController
 {
     public const TYPE = 'wem_portfolio_remote_reader';
 
-    protected ?Portfolio $portfolio = null;
-    protected ?PortfolioFeed $feed = null;
+    protected bool $isRemote = true;
 
-    public function __construct(
-        private readonly ContentUrlGenerator $contentUrlGenerator
-    ) {
-        parent::__construct($contentUrlGenerator);
+    protected function getFeeds(): array
+    {
+        return StringUtil::deserialize($this->model->wem_portfolio_remote_feeds, true);
     }
 
-    protected function findItem(): ?Portfolio
+    protected function findItem(string $item): ?Portfolio
     {
-        $api = $this->getApi();
-        
-        if (null === $api) {
-            throw new Exception("The API is not reachable");
-        }
+        return $this->requireApi()->getItem($item);
+    }
 
-        return $api->getItem(Input::get('item'));
+    /**
+     * The API only returns published items.
+     */
+    protected function isVisible(Portfolio $item): bool
+    {
+        return [] === $this->feeds || \in_array((int) $item->pid, array_map('intval', $this->feeds), true);
+    }
+
+    /**
+     * Remote items cannot be resolved to a local URL: render them directly.
+     */
+    protected function redirectsAutoItem(): bool
+    {
+        return false;
     }
 }

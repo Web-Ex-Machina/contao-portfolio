@@ -14,18 +14,21 @@ declare(strict_types=1);
 
 namespace WEM\PortfolioBundle\DataContainer;
 
-use Contao\Backend;
 use Contao\CoreBundle\DataContainer\PaletteManipulator;
+use Contao\CoreBundle\Slug\Slug;
+use Contao\DataContainer;
 use Contao\Input;
-use Contao\System;
+use Contao\StringUtil;
+use Doctrine\DBAL\Connection;
 use WEM\PortfolioBundle\Model\PortfolioFeedAttribute;
 use WEM\PortfolioBundle\Model\PortfolioL10n;
 
-class PortfolioL10nContainer extends Backend
+class PortfolioL10nContainer
 {
-    public function __construct()
-    {
-        parent::__construct();
+    public function __construct(
+        private readonly Connection $connection,
+        private readonly Slug $slug,
+    ) {
     }
 
     /**
@@ -36,7 +39,7 @@ class PortfolioL10nContainer extends Backend
         return \sprintf(
             '%s <span style="color:#888">[%s]</span>',
             $r['language'],
-            $r['title']
+            StringUtil::specialchars((string) $r['title'])
         );
     }
 
@@ -45,19 +48,26 @@ class PortfolioL10nContainer extends Backend
      *
      * @throws \Exception
      */
-    public function updatePalettes($dc): void
+    public function updatePalettes(DataContainer $dc): void
     {
         if ($dc->id && 'edit' === Input::get('act')) {
-            $objItem = PortfolioL10n::findByPk($dc->id);
-            $objAttributes = PortfolioFeedAttribute::findItems(['pid' => $objItem->getRelated('pid')->pid]);
+            $objItem = PortfolioL10n::findById($dc->id)?->getRelated('pid');
+
+            if (!$objItem) {
+                return;
+            }
+
+            $objAttributes = PortfolioFeedAttribute::findItems(['pid' => $objItem->pid]);
 
             if (!$objAttributes || 0 === $objAttributes->count()) {
                 return;
             }
 
+            $fields = array_map('trim', preg_split('/[,;]/', $GLOBALS['TL_DCA']['tl_wem_portfolio_l10n']['palettes']['default']));
             $objPalette = PaletteManipulator::create();
+
             while ($objAttributes->next()) {
-                if ($objAttributes->translatable && false === strrpos($GLOBALS['TL_DCA']['tl_wem_portfolio_l10n']['palettes']['default'], (string) $objAttributes->name)) {
+                if ($objAttributes->translatable && !\in_array($objAttributes->name, $fields, true)) {
                     $objPalette->addField(
                         $objAttributes->name
                     );
@@ -71,13 +81,13 @@ class PortfolioL10nContainer extends Backend
     /**
      * @throws \Exception
      */
-    public function generateSlug($varValue, $dc): string
+    public function generateSlug($varValue, DataContainer $dc): string
     {
-        $aliasExists = fn (string $slug): bool => $this->Database->prepare('SELECT id FROM tl_wem_portfolio_l10n WHERE slug=? AND id!=?')->execute($slug, $dc->id)->numRows > 0;
+        $aliasExists = fn (string $slug): bool => false !== $this->connection->fetchOne('SELECT id FROM tl_wem_portfolio_l10n WHERE slug=? AND id!=?', [$slug, $dc->id]);
 
         // Generate an alias if there is none
         if (!$varValue) {
-            $varValue = System::getContainer()->get('contao.slug')->generate($dc->activeRecord->title, $dc->activeRecord->id, $aliasExists);
+            $varValue = $this->slug->generate((string) $dc->activeRecord->title, [], $aliasExists);
         } elseif ($aliasExists($varValue)) {
             throw new \Exception(\sprintf($GLOBALS['TL_LANG']['ERR']['aliasExists'], $varValue));
         }

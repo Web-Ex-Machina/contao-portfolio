@@ -35,7 +35,6 @@ class PortfolioFeedAttribute extends Model
      *
      * @throws \Exception
      *
-     * @return Model|Collection|null
      */
     public static function findItems(
         array $arrConfig = [], int $intLimit = 0,
@@ -78,21 +77,16 @@ class PortfolioFeedAttribute extends Model
         switch ($strField) {
             // Search by pid
             case 'pid':
-                if (\is_array($varValue)) {
-                    $arrColumns[] = $t.'.pid IN('.implode(',', array_map('\intval', $varValue)).')';
-                } else {
-                    $arrColumns[] = $t.'.pid = '.$varValue;
-                }
+                $ids = array_map('\intval', \is_array($varValue) ? $varValue : [$varValue]);
+                $arrColumns[] = [] === $ids ? '1=0' : $t.'.pid IN('.implode(',', $ids).')';
 
                 break;
 
-                // Search by name
+            // Search by name
             case 'name':
-                if (\is_array($varValue)) {
-                    $arrColumns[] = $t.".name IN('".implode("','", $varValue)."')";
-                } else {
-                    $arrColumns[] = $t.'.name = "'.$varValue.'"';
-                }
+                $connection = System::getContainer()->get('database_connection');
+                $names = array_map(static fn ($v): string => $connection->quote((string) $v), \is_array($varValue) ? $varValue : [$varValue]);
+                $arrColumns[] = [] === $names ? '1=0' : $t.'.name IN('.implode(',', $names).')';
 
                 break;
         }
@@ -100,7 +94,7 @@ class PortfolioFeedAttribute extends Model
         return $arrColumns;
     }
 
-    public function getL10nLabel($f, $l = null)
+    public function getL10nLabel(string $f, ?string $l = null): mixed
     {
         // Set default value
         $label = $this->{$f};
@@ -111,6 +105,10 @@ class PortfolioFeedAttribute extends Model
             if (null !== $r) {
                 $l = $r->getLocale();
             }
+        }
+
+        if (null === $l) {
+            return $label;
         }
 
         // Try to retrieve a l10n entry for this pid and language
@@ -126,25 +124,13 @@ class PortfolioFeedAttribute extends Model
 
     public function getSyncColumn(): string
     {
-        switch ($this->type) {
-            case 'text':
-                return 'value_varchar';
-            break;
-            case 'textarea':
-                return 'value_text';
-            break;
-            case 'select':
-                return 'value_varchar';
-            break;
-            case 'picker':
-                return 'value_int';
-            break;
-            case 'fileTree':
-                return 'value_binary';
-            break;
-            case 'listWizard':
-                return 'value_blob';
-            break;
-        }
+        return match ($this->type) {
+            'text', 'select' => 'value_varchar',
+            'textarea' => 'value_text',
+            'picker' => 'value_int',
+            'fileTree' => 'value_binary',
+            'listWizard' => 'value_blob',
+            default => throw new \LogicException(\sprintf('Attribute type "%s" cannot be synchronized', $this->type)),
+        };
     }
 }

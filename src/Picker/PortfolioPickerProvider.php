@@ -41,7 +41,7 @@ class PortfolioPickerProvider extends AbstractInsertTagPickerProvider implements
 
     public function supportsContext(string $context): bool
     {
-        return 'link' === $context && $this->security->isGranted('contao_user.modules', 'portfolio');
+        return 'link' === $context && $this->security->isGranted('contao_user.modules', 'wem_portfolio_feed');
     }
 
     public function supportsValue(PickerConfig $config): bool

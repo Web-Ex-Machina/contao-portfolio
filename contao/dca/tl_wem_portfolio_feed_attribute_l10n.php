@@ -68,14 +68,14 @@ $GLOBALS['TL_DCA']['tl_wem_portfolio_feed_attribute_l10n'] = [
         ],
         'createdAt' => [
             'default' => time(),
-            'flag' => 8,
+            'flag' => DataContainer::SORT_MONTH_DESC,
             'sql' => "int(10) unsigned NOT NULL default '0'",
         ],
         'language' => [
             'exclude' => true,
             'filter' => true,
             'inputType' => 'select',
-            'eval' => ['includeBlankOption' => true, 'chosen' => true, 'feEditable' => true, 'feGroup' => 'personal', 'tl_class' => 'w50'],
+            'eval' => ['includeBlankOption' => true, 'chosen' => true, 'tl_class' => 'w50'],
             'options_callback' => static function () {
                 return System::getContainer()->get('contao.intl.locales')->getLocales(null, false);
             },

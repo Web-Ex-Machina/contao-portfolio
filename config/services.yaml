@@ -2,7 +2,6 @@ services:
   _defaults:
     autowire: true
     autoconfigure: true
-    public: true
 
   _instanceof:
     Contao\CoreBundle\Framework\FrameworkAwareInterface:
@@ -11,16 +10,17 @@ services:
 
   WEM\PortfolioBundle\:
     resource: ../src/
-    exclude: ../src/{ContaoManager,DependencyInjection,Wrapper}
+    exclude: ../src/{ContaoManager,DependencyInjection,Model,Wrapper}
+
+  # DCA callbacks are retrieved with System::importStatic(), which needs public services
+  WEM\PortfolioBundle\DataContainer\:
+    resource: ../src/DataContainer/
+    public: true
 
   wem.portfolio.service.portfolio:
-    class: WEM\PortfolioBundle\Service\PortfolioService
-    arguments:
-      $contentUrlGenerator: '@contao.routing.content_url_generator'
-      $requestStack: '@request_stack'
+    alias: WEM\PortfolioBundle\Service\PortfolioService
+    public: true
 
-  WEM\PortfolioBundle\Migration\M20260904_DeleteTranslationsWithNoLocale:
-    arguments:
-      $connection: '@database_connection'
-    tags:
-      - { name: contao.migration, priority: 0 }
+  wem.portfolio.api.apicontroller:
+    alias: WEM\PortfolioBundle\Controller\Api\ApiController
+    public: true

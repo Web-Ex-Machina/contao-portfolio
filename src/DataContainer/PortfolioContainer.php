@@ -14,23 +14,25 @@ declare(strict_types=1);
 
 namespace WEM\PortfolioBundle\DataContainer;
 
-use Contao\Backend;
 use Contao\CoreBundle\DataContainer\PaletteManipulator;
+use Contao\CoreBundle\Intl\Locales;
+use Contao\CoreBundle\Slug\Slug;
 use Contao\DataContainer;
-use Contao\Image;
 use Contao\Input;
-use Contao\System;
-use Contao\Versions;
+use Contao\StringUtil;
+use Doctrine\DBAL\Connection;
 use WEM\PortfolioBundle\Model\Portfolio;
+use WEM\PortfolioBundle\Model\PortfolioFeed;
 use WEM\PortfolioBundle\Model\PortfolioFeedAttribute;
 use WEM\PortfolioBundle\Model\PortfolioL10n;
-use WEM\UtilsBundle\Classes\StringUtil;
 
-class PortfolioContainer extends Backend
+class PortfolioContainer
 {
-    public function __construct()
-    {
-        parent::__construct();
+    public function __construct(
+        private readonly Connection $connection,
+        private readonly Slug $slug,
+        private readonly Locales $locales,
+    ) {
     }
 
     /**
@@ -38,25 +40,27 @@ class PortfolioContainer extends Backend
      */
     public function listItems(array $r): string
     {
-        $arrLanguages = System::getContainer()->get('contao.intl.locales')->getLocales(null, false);
+        $arrLanguages = $this->locales->getLocales(null, false);
         $arrTranslations = [];
 
-        if ($r['language'] && array_key_exists($r['language'], $arrLanguages)) {
+        if ($r['language'] && \array_key_exists($r['language'], $arrLanguages)) {
             $arrTranslations[] = $arrLanguages[$r['language']];
         }
 
         $objTranslations = PortfolioL10n::findItems(['pid' => $r['id']]);
         if ($objTranslations) {
             while ($objTranslations->next()) {
-                if (!in_array($arrLanguages[$objTranslations->language], $arrTranslations)) {
-                    $arrTranslations[] = $arrLanguages[$objTranslations->language];
+                $language = $arrLanguages[$objTranslations->language] ?? $objTranslations->language;
+
+                if (!\in_array($language, $arrTranslations, true)) {
+                    $arrTranslations[] = $language;
                 }
             }
         }
 
         return \sprintf(
             '%s <span style="color:#888">[%s]</span>',
-            $r['title'],
+            StringUtil::specialchars((string) $r['title']),
             implode(', ', $arrTranslations)
         );
     }
@@ -68,27 +72,34 @@ class PortfolioContainer extends Backend
      */
     public function updatePalettes(DataContainer $dc): void
     {
-        if ($dc->id && 'edit' === Input::get('act')) {
-            $objItem = Portfolio::findByPk($dc->id);
-            $objAttributes = PortfolioFeedAttribute::findItems(['pid' => $objItem->pid]);
-
-            if (!$objAttributes || 0 === $objAttributes->count()) {
-                return;
-            }
-
-            $objPalette = PaletteManipulator::create();
-            while ($objAttributes->next()) {
-                if (false === strrpos($GLOBALS['TL_DCA']['tl_wem_portfolio']['palettes']['default'], (string) $objAttributes->name)) {
-                    $objPalette->addField(
-                        $objAttributes->name,
-                        $objAttributes->insertInDca,
-                        \constant(PaletteManipulator::class.'::'.$objAttributes->insertType)
-                    );
-                }
-            }
-
-            $objPalette->applyToPalette('default', 'tl_wem_portfolio');
+        if (!$dc->id || 'edit' !== Input::get('act')) {
+            return;
         }
+
+        if (!$objItem = Portfolio::findById($dc->id)) {
+            return;
+        }
+
+        $objAttributes = PortfolioFeedAttribute::findItems(['pid' => $objItem->pid]);
+
+        if (!$objAttributes || 0 === $objAttributes->count()) {
+            return;
+        }
+
+        $fields = array_map('trim', preg_split('/[,;]/', $GLOBALS['TL_DCA']['tl_wem_portfolio']['palettes']['default']));
+        $objPalette = PaletteManipulator::create();
+
+        while ($objAttributes->next()) {
+            if (!\in_array($objAttributes->name, $fields, true)) {
+                $objPalette->addField(
+                    $objAttributes->name,
+                    $objAttributes->insertInDca,
+                    \constant(PaletteManipulator::class.'::'.($objAttributes->insertType ?: 'POSITION_APPEND'))
+                );
+            }
+        }
+
+        $objPalette->applyToPalette('default', 'tl_wem_portfolio');
     }
 
     /**
@@ -96,11 +107,11 @@ class PortfolioContainer extends Backend
      */
     public function generateSlug($varValue, DataContainer $dc): string
     {
-        $aliasExists = fn (string $slug): bool => $this->Database->prepare('SELECT id FROM tl_wem_portfolio WHERE slug=? AND id!=?')->execute($slug, $dc->id)->numRows > 0;
+        $aliasExists = fn (string $slug): bool => false !== $this->connection->fetchOne('SELECT id FROM tl_wem_portfolio WHERE slug=? AND id!=?', [$slug, $dc->id]);
 
-        // Generate an alias if there is none
+        // Generate an alias if there is none, with the slug settings of the feed target page
         if (!$varValue) {
-            $varValue = System::getContainer()->get('contao.slug')->generate($dc->activeRecord->title, $dc->activeRecord->id, $aliasExists);
+            $varValue = $this->slug->generate((string) $dc->activeRecord->title, (int) PortfolioFeed::findById($dc->activeRecord->pid)?->jumpTo, $aliasExists);
         } elseif ($aliasExists($varValue)) {
             throw new \Exception(\sprintf($GLOBALS['TL_LANG']['ERR']['aliasExists'], $varValue));
         }
@@ -114,9 +125,7 @@ class PortfolioContainer extends Backend
             return $varValue;
         }
 
-        $objI = Portfolio::findById($dc->id);
-        
-        return $objI->getAttributeValues($dc->field);
+        return Portfolio::findById($dc->id)?->getAttributeValues($dc->field) ?? $varValue;
     }
 
     public function saveAttributeValues($varValue, DataContainer $dc): mixed
@@ -125,8 +134,7 @@ class PortfolioContainer extends Backend
             return $varValue;
         }
 
-        $objI = Portfolio::findById($dc->id);
-        $objI->saveAttributeValues($dc->field, $varValue);
+        Portfolio::findById($dc->id)?->saveAttributeValues($dc->field, $varValue);
 
         return $varValue;
     }

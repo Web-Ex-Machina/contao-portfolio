@@ -15,7 +15,6 @@ declare(strict_types=1);
 use Contao\ArrayUtil;
 use Contao\System;
 use WEM\PortfolioBundle\Model;
-use WEM\PortfolioBundle\Module;
 
 /**
  * Load Bundles.

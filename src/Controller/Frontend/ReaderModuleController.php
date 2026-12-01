@@ -14,29 +14,27 @@ declare(strict_types=1);
 
 namespace WEM\PortfolioBundle\Controller\Frontend;
 
-use Contao\BackendTemplate;
 use Contao\CoreBundle\DependencyInjection\Attribute\AsFrontendModule;
 use Contao\CoreBundle\Exception\PageNotFoundException;
 use Contao\CoreBundle\Routing\ContentUrlGenerator;
 use Contao\CoreBundle\Routing\ResponseContext\HtmlHeadBag\HtmlHeadBag;
-use Contao\CoreBundle\Routing\ResponseContext\JsonLd\ContaoPageSchema;
-use Contao\CoreBundle\Routing\ResponseContext\JsonLd\JsonLdManager;
+use Contao\CoreBundle\Routing\ResponseContext\ResponseContextAccessor;
+use Contao\CoreBundle\Security\Authentication\Token\TokenChecker;
+use Contao\CoreBundle\String\HtmlDecoder;
+use Contao\CoreBundle\InsertTag\InsertTagParser;
 use Contao\CoreBundle\Util\UrlUtil;
-use Contao\Environment;
 use Contao\Input;
-use Contao\PageModel;
 use Contao\ModuleModel;
-use Contao\System;
+use Contao\PageModel;
 use Contao\Template;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use WEM\PortfolioBundle\Model\Portfolio;
-use WEM\PortfolioBundle\Model\PortfolioFeed;
 use WEM\PortfolioBundle\Model\PortfolioL10n;
-use WEM\UtilsBundle\Classes\StringUtil;
 
 #[AsFrontendModule(
-    ReaderModuleController::TYPE, 
+    ReaderModuleController::TYPE,
     category: 'wem_portfolio',
     template: 'mod_wem_portfolio_reader'
 )]
@@ -45,57 +43,43 @@ class ReaderModuleController extends ModuleController
     public const TYPE = 'wem_portfolio_reader';
 
     protected ?Portfolio $portfolio = null;
-    protected ?PortfolioFeed $feed = null;
 
     public function __construct(
-        private readonly ContentUrlGenerator $contentUrlGenerator
+        private readonly ContentUrlGenerator $contentUrlGenerator,
+        private readonly ResponseContextAccessor $responseContextAccessor,
+        private readonly HtmlDecoder $htmlDecoder,
+        private readonly InsertTagParser $insertTagParser,
+        private readonly TokenChecker $tokenChecker,
     ) {
-        parent::__construct();
     }
 
-    /**
-     * Generate the module.
-     */
     protected function getResponse(Template $template, ModuleModel $model, Request $request): Response
     {
-        if ((!Input::get('category') || !Input::get('item')) && Input::get('auto_item')) {
-            $objItem = Portfolio::findByIdOrSlug(Input::get('auto_item'));
+        $this->model = $model;
+        $this->feeds = $this->getFeeds();
 
-            if (!$objItem) {
-                $objL10nItem = PortfolioL10n::findByIdOrSlug(Input::get('auto_item'));
-
-                if (!$objL10nItem) {
-                    throw new PageNotFoundException('Page not found: '.Environment::get('uri'));
-                }
-
-                $objItem = $objL10nItem->getRelated('pid');
-            }
-
-            global $objPage;
-            $this->redirect($objPage->getFrontendUrl('/category/'.$objItem->getRelated('pid')->alias.'/item/'.Input::get('auto_item')), 301);
-            exit;
+        // Redirect the "auto_item" URLs to the canonical "/category/x/item/y" ones
+        if ((!Input::get('category') || !Input::get('item')) && Input::get('auto_item') && $this->redirectsAutoItem()) {
+            return $this->redirectAutoItem((string) Input::get('auto_item'));
         }
 
-        $this->model = $model;
-        $this->feed = PortfolioFeed::findByIdOrAlias(Input::get('category'));
+        $item = (string) (Input::get('item') ?: Input::get('auto_item'));
+        $this->portfolio = '' !== $item ? $this->findItem($item) : null;
 
-        $this->portfolio = $this->findItem();
-
-        if (!$this->portfolio) {
-            throw new PageNotFoundException('Page not found: '.Environment::get('uri'));
+        if (!$this->portfolio || !$this->isVisible($this->portfolio)) {
+            throw new PageNotFoundException('Page not found: '.$request->getUri());
         }
 
         if ($this->model->overviewPage && ($overviewPage = PageModel::findById($this->model->overviewPage))) {
             $template->referer = $this->contentUrlGenerator->generate($overviewPage);
-            $template->back = $this->model->customLabel ?: $GLOBALS['TL_LANG']['MSC']['newsOverview'];
+            $template->back = $this->model->customLabel ?: ($GLOBALS['TL_LANG']['MSC']['goBack'] ?? '');
         }
 
         // Overwrite the page metadata
-        $responseContext = System::getContainer()->get('contao.routing.response_context_accessor')->getResponseContext();
+        $responseContext = $this->responseContextAccessor->getResponseContext();
 
         if ($responseContext?->has(HtmlHeadBag::class)) {
             $htmlHeadBag = $responseContext->get(HtmlHeadBag::class);
-            $htmlDecoder = System::getContainer()->get('contao.string.html_decoder');
 
             if ($this->portfolio->pageTitle) {
                 $htmlHeadBag->setTitle($this->portfolio->pageTitle);
@@ -104,9 +88,9 @@ class ReaderModuleController extends ModuleController
             }
 
             if ($this->portfolio->description) {
-                $htmlHeadBag->setMetaDescription($htmlDecoder->inputEncodedToPlainText($this->portfolio->description));
+                $htmlHeadBag->setMetaDescription($this->htmlDecoder->inputEncodedToPlainText($this->portfolio->description));
             } elseif ($this->portfolio->teaser) {
-                $htmlHeadBag->setMetaDescription($htmlDecoder->htmlToPlainText($this->portfolio->teaser));
+                $htmlHeadBag->setMetaDescription($this->htmlDecoder->htmlToPlainText($this->portfolio->teaser));
             }
 
             if ($this->portfolio->robots) {
@@ -114,26 +98,15 @@ class ReaderModuleController extends ModuleController
             }
 
             if ($this->portfolio->canonicalLink) {
-                $url = System::getContainer()->get('contao.insert_tag.parser')->replaceInline($this->portfolio->canonicalLink);
+                $url = $this->insertTagParser->replaceInline($this->portfolio->canonicalLink);
 
                 // Ensure absolute links
                 if (!preg_match('#^https?://#', $url)) {
-                    if (!$request = System::getContainer()->get('request_stack')->getCurrentRequest()) {
-                        throw new \RuntimeException('The request stack did not contain a request');
-                    }
-
                     $url = UrlUtil::makeAbsolute($url, $request->getUri());
                 }
 
                 $htmlHeadBag->setCanonicalUri($url);
             }
-        }
-
-        // Update the JSON+LD "searchIndexer" setting
-        $pageSchema = $responseContext->get(JsonLdManager::class)->getGraphForSchema(JsonLdManager::SCHEMA_CONTAO)->get(ContaoPageSchema::class);
-
-        if ($this->portfolio->searchIndexer) {
-            $pageSchema['searchIndexer'] = $this->portfolio->searchIndexer;
         }
 
         // Add the articles
@@ -143,20 +116,39 @@ class ReaderModuleController extends ModuleController
         return $template->getResponse();
     }
 
-    protected function findItem(): ?Portfolio
+    protected function findItem(string $item): ?Portfolio
     {
-        $portfolio = Portfolio::findByIdOrSlug(Input::get('item'));
+        return Portfolio::findByIdOrSlug($item) ?? PortfolioL10n::findByIdOrSlug($item)?->getRelated('pid');
+    }
 
-        if ($portfolio) {
-            return $portfolio;
+    /**
+     * Only show published items of the module feeds (except in preview mode).
+     */
+    protected function isVisible(Portfolio $item): bool
+    {
+        if ([] !== $this->feeds && !\in_array((int) $item->pid, array_map('intval', $this->feeds), true)) {
+            return false;
         }
 
-        $l10n = PortfolioL10n::findByIdOrSlug(Input::get('item'));
+        return $item->isPublished() || $this->tokenChecker->isPreviewMode();
+    }
 
-        if ($l10n) {
-            return $l10n->getRelated('pid');
+    protected function redirectsAutoItem(): bool
+    {
+        return true;
+    }
+
+    protected function redirectAutoItem(string $autoItem): Response
+    {
+        $objItem = $this->findItem($autoItem);
+
+        if (!$objItem || !$this->isVisible($objItem)) {
+            throw new PageNotFoundException('Page not found: '.$autoItem);
         }
 
-        return null;
+        return $this->redirect(
+            $this->contentUrlGenerator->generate($objItem, [], UrlGeneratorInterface::ABSOLUTE_URL),
+            Response::HTTP_MOVED_PERMANENTLY,
+        );
     }
 }

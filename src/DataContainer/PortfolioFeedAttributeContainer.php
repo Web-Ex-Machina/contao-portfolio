@@ -14,15 +14,11 @@ declare(strict_types=1);
 
 namespace WEM\PortfolioBundle\DataContainer;
 
-use Contao\Backend;
+use Contao\Controller;
+use Contao\StringUtil;
 
-class PortfolioFeedAttributeContainer extends Backend
+class PortfolioFeedAttributeContainer
 {
-    public function __construct()
-    {
-        parent::__construct();
-    }
-
     /**
      * Format items list.
      */
@@ -31,7 +27,7 @@ class PortfolioFeedAttributeContainer extends Backend
         return \sprintf(
             '%s <span style="color:#888">[%s]</span>',
             $r['name'],
-            $r['label']
+            StringUtil::specialchars((string) $r['label'])
         );
     }
 
@@ -48,7 +44,7 @@ class PortfolioFeedAttributeContainer extends Backend
      */
     public function getFieldsAndLegends(): array
     {
-        $this->loadDataContainer('tl_wem_portfolio');
+        Controller::loadDataContainer('tl_wem_portfolio');
         $arrOptions = [];
 
         $strPalette = $GLOBALS['TL_DCA']['tl_wem_portfolio']['palettes']['default'];
