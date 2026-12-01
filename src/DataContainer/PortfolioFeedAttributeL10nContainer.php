@@ -14,15 +14,10 @@ declare(strict_types=1);
 
 namespace WEM\PortfolioBundle\DataContainer;
 
-use Contao\Backend;
+use Contao\StringUtil;
 
-class PortfolioFeedAttributeL10nContainer extends Backend
+class PortfolioFeedAttributeL10nContainer
 {
-    public function __construct()
-    {
-        parent::__construct();
-    }
-
     /**
      * Format items list.
      */
@@ -31,7 +26,7 @@ class PortfolioFeedAttributeL10nContainer extends Backend
         return \sprintf(
             '%s <span style="color:#888">[%s]</span>',
             $r['language'],
-            $r['label']
+            StringUtil::specialchars((string) $r['label'])
         );
     }
 }

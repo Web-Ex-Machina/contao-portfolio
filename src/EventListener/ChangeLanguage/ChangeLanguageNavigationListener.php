@@ -15,16 +15,15 @@ declare(strict_types=1);
 namespace WEM\PortfolioBundle\EventListener\ChangeLanguage;
 
 use Contao\CoreBundle\DependencyInjection\Attribute\AsHook;
+use Contao\CoreBundle\Util\LocaleUtil;
 use Contao\Input;
 use Terminal42\ChangeLanguage\Event\ChangelanguageNavigationEvent;
-use WEM\PortfolioBundle\Model\Portfolio;
-use WEM\PortfolioBundle\Model\PortfolioL10n;
 use WEM\PortfolioBundle\Service\PortfolioService;
 
 class ChangeLanguageNavigationListener
 {
     public function __construct(
-        private readonly PortfolioService $service
+        private readonly PortfolioService $service,
     ) {
     }
 
@@ -35,15 +34,22 @@ class ChangeLanguageNavigationListener
             return;
         }
 
-        // The target root page for current event
-        $targetRoot = $event->getNavigationItem()->getRootPage();
-        $language = $targetRoot->rootLanguage; // The target language
+        // The target language
+        $language = $event->getNavigationItem()->getRootPage()->rootLanguage;
 
-        $this->service->load(Input::get('item'));
+        if (!$language) {
+            return;
+        }
+
+        try {
+            $service = $this->service->withItem((string) Input::get('item'), LocaleUtil::formatAsLocale($language));
+        } catch (\Exception) {
+            return;
+        }
 
         $event->getUrlParameterBag()->setUrlAttribute(
-            'item', 
-            $this->service->getField('slug', $language)
+            'item',
+            $service->getField('slug') ?: $service->getModel()->id,
         );
     }
 }

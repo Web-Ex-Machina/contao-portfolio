@@ -14,15 +14,16 @@ declare(strict_types=1);
 
 namespace WEM\PortfolioBundle\DataContainer;
 
-use Contao\Backend;
+use Contao\CoreBundle\Slug\Slug;
 use Contao\DataContainer;
-use Contao\System;
+use Doctrine\DBAL\Connection;
 
-class PortfolioFeedContainer extends Backend
+class PortfolioFeedContainer
 {
-    public function __construct()
-    {
-        parent::__construct();
+    public function __construct(
+        private readonly Connection $connection,
+        private readonly Slug $slug,
+    ) {
     }
 
     /**
@@ -32,32 +33,15 @@ class PortfolioFeedContainer extends Backend
      */
     public function generateAlias($varValue, DataContainer $dc): string
     {
-        $aliasExists = fn (string $alias): bool => $this->Database->prepare('SELECT id FROM tl_wem_portfolio_feed WHERE alias=? AND id!=?')->execute($alias, $dc->id)->numRows > 0;
+        $aliasExists = fn (string $alias): bool => false !== $this->connection->fetchOne('SELECT id FROM tl_wem_portfolio_feed WHERE alias=? AND id!=?', [$alias, $dc->id]);
 
         // Generate an alias if there is none
         if (!$varValue) {
-            $varValue = System::getContainer()->get('contao.slug')->generate($dc->activeRecord->title, $dc->activeRecord->id, $aliasExists);
+            $varValue = $this->slug->generate((string) $dc->activeRecord->title, (int) $dc->activeRecord->jumpTo, $aliasExists);
         } elseif ($aliasExists($varValue)) {
             throw new \Exception(\sprintf($GLOBALS['TL_LANG']['ERR']['aliasExists'], $varValue));
         }
 
         return $varValue;
-    }
-
-    /**
-     * Get Notification Choices for this kind of modules.
-     *
-     * @return array [Array]
-     */
-    public function getAlertEmailNotificationChoices(): array
-    {
-        $arrChoices = [];
-        $objNotifications = $this->Database->execute("SELECT id,title FROM tl_nc_notification WHERE type='wem_portfolios_alerts_email' ORDER BY title");
-
-        while ($objNotifications->next()) {
-            $arrChoices[$objNotifications->id] = $objNotifications->title;
-        }
-
-        return $arrChoices;
     }
 }

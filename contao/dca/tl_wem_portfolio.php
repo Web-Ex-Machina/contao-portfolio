@@ -15,7 +15,6 @@ declare(strict_types=1);
 use Contao\BackendUser;
 use Contao\DataContainer;
 use Contao\DC_Table;
-use Contao\Config;
 use Contao\System;
 use WEM\PortfolioBundle\DataContainer\PortfolioContainer;
 
@@ -57,7 +56,7 @@ $GLOBALS['TL_DCA']['tl_wem_portfolio'] = [
             {meta_legend},pageTitle,robots,description,serpPreview;
             {source_legend},linkText,canonicalLink;
             {content_legend},teaser;
-            {media_legend},singleSRC,size,floating,imagemargin,fullsize,overwriteMeta;
+            {media_legend},singleSRC,size,floating,fullsize,overwriteMeta;
             {design_legend},cssClass;
             {publish_legend},published,start,stop;
             {translations_legend},translations
@@ -83,7 +82,7 @@ $GLOBALS['TL_DCA']['tl_wem_portfolio'] = [
         ],
         'createdAt' => [
             'default' => time(),
-            'flag' => 8,
+            'flag' => DataContainer::SORT_MONTH_DESC,
             'sql' => "int(10) unsigned NOT NULL default '0'",
         ],
         'slug' => [
@@ -99,7 +98,7 @@ $GLOBALS['TL_DCA']['tl_wem_portfolio'] = [
             'exclude' => true,
             'filter' => true,
             'inputType' => 'select',
-            'eval' => ['includeBlankOption' => true, 'chosen' => true, 'feEditable' => true, 'feGroup' => 'personal', 'tl_class' => 'w50'],
+            'eval' => ['includeBlankOption' => true, 'chosen' => true, 'tl_class' => 'w50'],
             'options_callback' => static function () {
                 return System::getContainer()->get('contao.intl.locales')->getLocales(null, false);
             },
@@ -109,7 +108,7 @@ $GLOBALS['TL_DCA']['tl_wem_portfolio'] = [
             'exclude' => true,
             'search' => true,
             'sorting' => true,
-            'flag' => 1,
+            'flag' => DataContainer::SORT_INITIAL_LETTER_ASC,
             'inputType' => 'text',
             'eval' => ['mandatory' => true, 'tl_class' => 'w50', 'maxlength' => 255],
             'sql' => "varchar(255) NOT NULL default ''",
@@ -118,7 +117,7 @@ $GLOBALS['TL_DCA']['tl_wem_portfolio'] = [
             'exclude' => true,
             'default' => time(),
             'sorting' => true,
-            'flag' => 8,
+            'flag' => DataContainer::SORT_MONTH_DESC,
             'inputType' => 'text',
             'eval' => ['rgxp' => 'datim', 'datepicker' => true, 'tl_class' => 'w50 wizard'],
             'sql' => "varchar(10) NOT NULL default ''",
@@ -169,14 +168,6 @@ $GLOBALS['TL_DCA']['tl_wem_portfolio'] = [
             'options_callback' => static fn () => System::getContainer()->get('contao.image.sizes')->getOptionsForUser(BackendUser::getInstance()),
             'sql' => "varchar(64) NOT NULL default ''",
         ],
-        'imagemargin' => [
-            'label' => &$GLOBALS['TL_LANG']['tl_content']['imagemargin'],
-            'exclude' => true,
-            'inputType' => 'trbl',
-            'options' => ['px', '%', 'em', 'rem'],
-            'eval' => ['includeBlankOption' => true, 'tl_class' => 'w50'],
-            'sql' => "varchar(128) NOT NULL default ''",
-        ],
         'imageUrl' => [
             'label' => &$GLOBALS['TL_LANG']['tl_content']['imageUrl'],
             'exclude' => true,
@@ -213,7 +204,7 @@ $GLOBALS['TL_DCA']['tl_wem_portfolio'] = [
             'exclude' => true,
             'toggle' => true,
             'filter' => true,
-            'flag' => 1,
+            'flag' => DataContainer::SORT_INITIAL_LETTER_ASC,
             'inputType' => 'checkbox',
             'eval' => ['doNotCopy' => true],
             'sql' => "char(1) NOT NULL default ''",

@@ -15,13 +15,9 @@ declare(strict_types=1);
 namespace WEM\PortfolioBundle\EventListener\Breadcrumb;
 
 use Contao\CoreBundle\DependencyInjection\Attribute\AsHook;
-use Contao\Environment;
 use Contao\Input;
 use Contao\Module;
-use Exception;
 use Symfony\Component\HttpFoundation\RequestStack;
-use WEM\PortfolioBundle\Model\Portfolio;
-use WEM\PortfolioBundle\Model\PortfolioL10n;
 use WEM\PortfolioBundle\Service\PortfolioService;
 
 class GenerateBreadcrumbListener
@@ -35,28 +31,33 @@ class GenerateBreadcrumbListener
     #[AsHook('generateBreadcrumb', priority: 100)]
     public function onGenerateBreadcrumb(array $items, Module $module): array
     {
-        // Check if we have an auto_item and if it's an Offer
-        if (Input::get('item')) {
-            try {
-                $this->service->load(
-                    Input::get('item'), 
-                    $this->requestStack->getCurrentRequest()->getLocale()
-                );
-            } catch (Exception $e) {
-                return $items;
-            }
-
-            array_pop($items);
-
-            $items[] = [
-                'isRoot' => false,
-                'isActive' => true,
-                'href' => Environment::get('request'),
-                'title' => $this->service->getField('title'),
-                'link' => $this->service->getField('title'),
-                'class' => '',
-            ];
+        // Only for portfolio URLs (/category/x/item/y)
+        if (!Input::get('item') || !Input::get('category')) {
+            return $items;
         }
+
+        try {
+            $service = $this->service->withItem((string) Input::get('item'));
+        } catch (\Exception) {
+            return $items;
+        }
+
+        $item = $service->getModel();
+
+        if (!$item->isPublished() || $item->getRelated('pid')?->alias !== Input::get('category')) {
+            return $items;
+        }
+
+        array_pop($items);
+
+        $items[] = [
+            'isRoot' => false,
+            'isActive' => true,
+            'href' => $this->requestStack->getCurrentRequest()?->getRequestUri() ?? '',
+            'title' => $service->getField('title'),
+            'link' => $service->getField('title'),
+            'class' => '',
+        ];
 
         return $items;
     }

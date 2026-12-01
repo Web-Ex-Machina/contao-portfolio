@@ -2,141 +2,146 @@
 
 declare(strict_types=1);
 
+/**
+ * Contao Portfolio for Contao Open Source CMS
+ * Copyright (c) 2015-2025 Web ex Machina
+ *
+ * @category ContaoBundle
+ * @package  Web-Ex-Machina/contao-portfolio
+ * @author   Web ex Machina <contact@webexmachina.fr>
+ * @link     https://github.com/Web-Ex-Machina/contao-portfolio/
+ */
+
 namespace WEM\PortfolioBundle\Wrapper;
 
-use Contao\CoreBundle\Framework\ContaoFramework;
-use Contao\CoreBundle\Routing\Content\ContentUrlResolverInterface;
-use Contao\CoreBundle\Routing\Content\ContentUrlResult;
 use Contao\Model\Collection;
-use Contao\PageModel;
-use Contao\System;
-use Exception;
-use Terminal42\ChangeLanguage\PageFinder;
-use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\HttpClient\HttpClient;
+use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
+use WEM\PortfolioBundle\Controller\Api\ApiController;
 use WEM\PortfolioBundle\Model\Portfolio;
 use WEM\PortfolioBundle\Model\PortfolioFeed;
 use WEM\PortfolioBundle\Model\PortfolioFeedAttribute;
-use WEM\PortfolioBundle\Service\PortfolioService;
 
+/**
+ * Client of a remote portfolio API.
+ */
 class PortfolioApi
 {
-    public function __construct(
-        private string $remoteUrl,
-        private string $apiKey,
-    ) {
-        $enc = System::getContainer()->get('wem.encryption_util');
+    private readonly HttpClientInterface $client;
 
-        try {
-            $this->remoteUrl = $enc->decrypt_b64($remoteUrl);
-            $this->apiKey = $enc->decrypt_b64($apiKey);
-        } catch (Exception $e) {
-            $this->remoteUrl = $remoteUrl;
-            $this->apiKey = $apiKey;
-        }
+    /**
+     * @param string $remoteUrl Remote website URL (decrypted)
+     * @param string $apiKey    Remote API key (decrypted)
+     */
+    public function __construct(
+        private readonly string $remoteUrl,
+        private readonly string $apiKey,
+        ?HttpClientInterface $client = null,
+    ) {
+        $this->client = $client ?? HttpClient::create(['timeout' => 10, 'max_redirects' => 3]);
     }
 
     public function getFeeds(): array
     {
-        return $this->callApi('/get/feeds');
+        return $this->callApi('/get/feeds') ?? [];
     }
 
-    public function getFeed(int $feed): PortfolioFeed
+    public function getFeed(int $feed): ?PortfolioFeed
     {
-        $data = $this->callApi('/get/feed/' . $feed);
+        $data = $this->callApi('/get/feed/'.$feed);
 
-        $model = new PortfolioFeed();
-        $model->setRow($data);
-
-        return $model;
+        return null === $data ? null : $this->createModel(PortfolioFeed::class, $data);
     }
 
     public function getAttributes(int $feed): Collection
     {
-        $data = $this->callApi('/get/feed/' . $feed . '/attributes');
-        $models = [];
-
-        foreach ($data as $obj) {
-            $model = new PortfolioFeedAttribute();
-            $model->setRow($obj);
-
-            $models[] = $model;
-        }
-
-        return new Collection($models, PortfolioFeedAttribute::getTable());
+        return $this->createCollection(PortfolioFeedAttribute::class, $this->callApi('/get/feed/'.$feed.'/attributes'));
     }
 
-    public function getAttribute(int $attribute): PortfolioFeedAttribute
+    public function getAttribute(int $attribute): ?PortfolioFeedAttribute
     {
-        $data = $this->callApi('/get/feed/attribute/' . $attribute);
+        $data = $this->callApi('/get/feed/attribute/'.$attribute);
 
-        $model = new PortfolioFeedAttribute();
-        $model->setRow($data);
-
-        return $model;
+        return null === $data ? null : $this->createModel(PortfolioFeedAttribute::class, $data);
     }
 
     public function searchAttributes(array $params = []): Collection
     {
-        $data = $this->callApi('/search/feed/attributes', $params);
-        $models = [];
-
-        foreach ($data as $obj) {
-            $model = new PortfolioFeedAttribute();
-            $model->setRow($obj);
-
-            $models[] = $model;
-        }
-
-        return new Collection($models, PortfolioFeedAttribute::getTable());
+        return $this->createCollection(PortfolioFeedAttribute::class, $this->callApi('/search/feed/attributes', $params));
     }
 
     public function countItems(array $params = []): int
     {
-        $res = $this->callApi('/count/items', $params);
-        return $res['items'];
+        return (int) ($this->callApi('/count/items', $params)['items'] ?? 0);
     }
 
     public function getItems(array $params = []): Collection
     {
-        $data = $this->callApi('/get/items', $params);
-        $models = [];
-
-        foreach ($data as $obj) {
-            $model = new Portfolio();
-            $model->setRow($obj);
-
-            $models[] = $model;
-        }
-
-        return new Collection($models, Portfolio::getTable());
+        return $this->createCollection(Portfolio::class, $this->callApi('/get/items', $params));
     }
 
-    public function getItem(int $item): Portfolio
+    public function getItem(int|string $item): ?Portfolio
     {
-        $data = $this->callApi('/get/item/' . $item);
+        $data = $this->callApi('/get/item/'.rawurlencode((string) $item));
 
-        $model = new Portfolio();
+        return null === $data ? null : $this->createModel(Portfolio::class, $data);
+    }
+
+    /**
+     * Call the API and return the decoded data, or null if the call failed.
+     */
+    protected function callApi(string $route, array $params = []): ?array
+    {
+        $url = rtrim($this->remoteUrl, '/').'/api/portfolio'.$route;
+
+        try {
+            $response = $this->client->request('GET', $url, [
+                'headers' => [
+                    ApiController::API_KEY_HEADER => $this->apiKey,
+                    // Header expected by the API of previous versions
+                    'Http-Portfolio-Api-Key' => $this->apiKey,
+                ],
+                'query' => $params,
+            ]);
+
+            if (200 !== $response->getStatusCode()) {
+                return null;
+            }
+
+            $data = $response->toArray(false);
+        } catch (ExceptionInterface) {
+            return null;
+        }
+
+        return \is_array($data) ? $data : null;
+    }
+
+    /**
+     * @template T of \Contao\Model
+     *
+     * @param class-string<T> $class
+     *
+     * @return T
+     */
+    private function createModel(string $class, array $data): object
+    {
+        $model = new $class();
         $model->setRow($data);
 
         return $model;
     }
 
-    protected function callApi(string $route, array $params = []): mixed
+    private function createCollection(string $class, ?array $data): Collection
     {
-        $ch = curl_init();
+        $models = [];
 
-        $params['key'] = $this->apiKey;
+        foreach ($data ?? [] as $row) {
+            if (\is_array($row)) {
+                $models[] = $this->createModel($class, $row);
+            }
+        }
 
-        $url = $this->remoteUrl . '/api/portfolio' . $route . '?' . http_build_query($params);
-
-
-        curl_setopt($ch, CURLOPT_URL, $url);
-        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-
-        $request = curl_exec($ch);
-        curl_close($ch);
-
-        return json_decode($request, true);
+        return new Collection($models, $class::getTable());
     }
 }

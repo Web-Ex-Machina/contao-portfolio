@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /**
  * Contao Portfolio for Contao Open Source CMS
- * Copyright (c) 2015-2024 Web ex Machina
+ * Copyright (c) 2015-2025 Web ex Machina
  *
  * @category ContaoBundle
  * @package  Web-Ex-Machina/contao-portfolio
@@ -15,24 +15,20 @@ declare(strict_types=1);
 namespace WEM\PortfolioBundle\Controller\Api;
 
 use Contao\Config;
-use Contao\ContentModel;
 use Contao\Controller;
 use Contao\CoreBundle\Framework\ContaoFramework;
 use Contao\Environment;
-use Contao\FilesModel;
 use Contao\Model\Collection;
-use Contao\System;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Attribute\AsController;
-use Symfony\Component\Routing\Annotation\Route;
+use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\Requirement\Requirement;
-use Symfony\Component\Uid\Uuid;
 use WEM\PortfolioBundle\Model\Portfolio;
-use WEM\PortfolioBundle\Model\PortfolioL10n;
 use WEM\PortfolioBundle\Model\PortfolioFeed;
 use WEM\PortfolioBundle\Model\PortfolioFeedAttribute;
+use WEM\PortfolioBundle\Model\PortfolioL10n;
 use WEM\PortfolioBundle\Service\PortfolioService;
 use WEM\UtilsBundle\Classes\Encryption;
 use WEM\UtilsBundle\Classes\StringUtil;
@@ -45,27 +41,15 @@ use WEM\UtilsBundle\Classes\StringUtil;
 #[AsController]
 class ApiController
 {
-    private ?string $apiKey;
-    private readonly PortfolioService $service;
+    public const API_KEY_HEADER = 'Portfolio-Api-Key';
+
+    private const MAX_LIMIT = 100;
 
     public function __construct(
-        private readonly ContaoFramework $framework, 
+        private readonly ContaoFramework $framework,
         private readonly Encryption $encryption,
+        private readonly PortfolioService $service,
     ) {
-        $this->framework->initialize();
-        $this->apiKey = null;
-
-        $this->service = System::getContainer()->get('wem.portfolio.service.portfolio');
-
-        if (Config::get('portfolioApiKey')) {
-            $this->apiKey = $this->encryption->decrypt_b64((string) Config::get('portfolioApiKey'));
-        }
-    }
-
-    #[Route("/")]
-    public function view(Request $request): Response
-    {
-        return new Response('Hello World!');
     }
 
     #[Route(
@@ -75,15 +59,21 @@ class ApiController
     )]
     public function doc(Request $request): JsonResponse
     {
+        $key = [
+            'type' => 'string',
+            'mandatory' => true,
+            'usage' => \sprintf('Send it in the "%s" header (or with ?key=, deprecated)', self::API_KEY_HEADER),
+        ];
+
         $routes = [];
 
         $routes[] = [
             'usage' => 'To retrieve a list of article based on an categories array',
-            'path' => '/api/portfolio/get/items?pid[]=1&pid[]=2&key={key}',
+            'path' => '/api/portfolio/get/items?pid[]=1&pid[]=2',
             'arguments' => [
                 'pid' => [
                     'type' => 'array',
-                    'mandatory' => false,
+                    'mandatory' => true,
                 ],
                 'limit' => [
                     'type' => 'int',
@@ -94,93 +84,87 @@ class ApiController
                     'mandatory' => false,
                 ],
                 'options' => [
-                    'type' => 'string',
+                    'type' => 'array',
                     'mandatory' => false,
                 ],
-                'key' => [
-                    'type' => 'string',
-                    'mandatory' => true,
-                ],
+                'key' => $key,
             ],
         ];
         $routes[] = [
             'usage' => 'To count number of article based on an categories array',
-            'path' => '/api/portfolio/count/items?pid[]=1&pid[]=2&key={key}',
+            'path' => '/api/portfolio/count/items?pid[]=1&pid[]=2',
             'arguments' => [
                 'pid' => [
                     'type' => 'array',
-                    'mandatory' => false,
-                ],
-                'key' => [
-                    'type' => 'string',
                     'mandatory' => true,
                 ],
+                'key' => $key,
             ],
         ];
         $routes[] = [
-            'usage' => 'To retrieve an unique item based on the unique Id',
-            'path' => '/api/portfolio/get/item/{id}&key={key}',
+            'usage' => 'To retrieve an unique item based on its ID or slug',
+            'path' => '/api/portfolio/get/item/{id}',
             'arguments' => [
-                'pid' => [
-                    'type' => 'array',
-                    'mandatory' => false,
-                ],
-                'key' => [
-                    'type' => 'string',
+                'id' => [
+                    'type' => 'int|string',
                     'mandatory' => true,
                 ],
+                'key' => $key,
             ],
         ];
         $routes[] = [
             'usage' => 'To retrieve portfolio feeds',
-            'path' => '/api/portfolio/get/feeds&key={key}',
+            'path' => '/api/portfolio/get/feeds',
             'arguments' => [
-                'key' => [
-                    'type' => 'string',
-                    'mandatory' => true,
-                ],
+                'key' => $key,
             ],
         ];
         $routes[] = [
             'usage' => 'To retrieve portfolio feed',
-            'path' => '/api/portfolio/get/feed/{id}&key={key}',
+            'path' => '/api/portfolio/get/feed/{id}',
             'arguments' => [
                 'id' => [
                     'type' => 'int',
                     'mandatory' => true,
                 ],
-                'key' => [
-                    'type' => 'string',
-                    'mandatory' => true,
-                ],
+                'key' => $key,
             ],
         ];
         $routes[] = [
             'usage' => 'To retrieve portfolio feed attributes',
-            'path' => '/api/portfolio/get/feed/{id}/attributes&key={key}',
+            'path' => '/api/portfolio/get/feed/{id}/attributes',
             'arguments' => [
                 'id' => [
                     'type' => 'int',
                     'mandatory' => true,
                 ],
-                'key' => [
-                    'type' => 'string',
-                    'mandatory' => true,
-                ],
+                'key' => $key,
             ],
         ];
         $routes[] = [
             'usage' => 'To retrieve portfolio feed attribute',
-            'path' => '/api/portfolio/get/feed/attribute/{id}&key={key}',
+            'path' => '/api/portfolio/get/feed/attribute/{id}',
             'arguments' => [
                 'id' => [
                     'type' => 'int',
                     'mandatory' => true,
                 ],
-                'key' => [
-                    'type' => 'string',
-                    'mandatory' => true,
+                'key' => $key,
+            ],
+        ];
+        $routes[] = [
+            'usage' => 'To search portfolio feed attributes',
+            'path' => '/api/portfolio/search/feed/attributes?pid[]=1&name=category',
+            'arguments' => [
+                'pid' => [
+                    'type' => 'array',
+                    'mandatory' => false,
                 ],
+                'name' => [
+                    'type' => 'string',
+                    'mandatory' => false,
+                ],
+                'key' => $key,
             ],
         ];
 
@@ -194,9 +178,7 @@ class ApiController
     )]
     public function getFeeds(Request $request): JsonResponse
     {
-        $check = $this->accessCheck($request);
-
-        if ($check instanceof JsonResponse) {
+        if ($check = $this->accessCheck($request)) {
             return $check;
         }
 
@@ -220,11 +202,9 @@ class ApiController
         requirements: ['id' => Requirement::DIGITS],
         methods: ['GET']
     )]
-    public function getFeed(Request $request, $id): JsonResponse
+    public function getFeed(Request $request, int $id): JsonResponse
     {
-        $check = $this->accessCheck($request);
-
-        if ($check instanceof JsonResponse) {
+        if ($check = $this->accessCheck($request)) {
             return $check;
         }
 
@@ -243,11 +223,9 @@ class ApiController
         requirements: ['id' => Requirement::DIGITS],
         methods: ['GET']
     )]
-    public function getFeedAttributes(Request $request, $id): JsonResponse
+    public function getFeedAttributes(Request $request, int $id): JsonResponse
     {
-        $check = $this->accessCheck($request);
-
-        if ($check instanceof JsonResponse) {
+        if ($check = $this->accessCheck($request)) {
             return $check;
         }
 
@@ -271,11 +249,9 @@ class ApiController
         requirements: ['id' => Requirement::DIGITS],
         methods: ['GET']
     )]
-    public function getFeedAttribute(Request $request, $id): JsonResponse
+    public function getFeedAttribute(Request $request, int $id): JsonResponse
     {
-        $check = $this->accessCheck($request);
-
-        if ($check instanceof JsonResponse) {
+        if ($check = $this->accessCheck($request)) {
             return $check;
         }
 
@@ -295,13 +271,12 @@ class ApiController
     )]
     public function searchFeedAttributes(Request $request): JsonResponse
     {
-        $check = $this->accessCheck($request);
-
-        if ($check instanceof JsonResponse) {
+        if ($check = $this->accessCheck($request)) {
             return $check;
         }
 
-        $params = $request->query->all();
+        // Only allow the supported criterias
+        $params = array_intersect_key($request->query->all(), array_flip(['pid', 'name']));
         $objItems = PortfolioFeedAttribute::findItems($params);
 
         if (!$objItems) {
@@ -333,103 +308,59 @@ class ApiController
     )]
     public function countItems(Request $request): JsonResponse
     {
-        $check = $this->accessCheck($request);
-        if ($check instanceof JsonResponse) {
+        if ($check = $this->accessCheck($request)) {
             return $check;
         }
 
-        $params = $request->query->all();
-        $locale = $request->query->get('lang') ?: $GLOBALS['TL_LANGUAGE'];
-
-        if (!is_iterable($params['pid'])) {
-            return new JsonResponse('{"error":"Give at least one category : ?pid[]=1&pid[]=2"}', Response::HTTP_NOT_ACCEPTABLE, [], true);
+        if (null === ($config = $this->getItemsConfig($request))) {
+            return $this->missingPidResponse();
         }
 
-        unset($params['key']);
-        unset($params['lang']);
-
-        return new JsonResponse(['items' => Portfolio::countItems($params)], Response::HTTP_OK);
+        return new JsonResponse(['items' => Portfolio::countItems($config)], Response::HTTP_OK);
     }
 
     #[Route(
         '/get/item/{id}',
         name: 'getItem',
-        requirements: ['id' => Requirement::DIGITS],
+        requirements: ['id' => '[^/]+'],
         methods: ['GET']
     )]
-    public function getItem(Request $request, $id): JsonResponse
+    public function getItem(Request $request, string $id): JsonResponse
     {
-        $check = $this->accessCheck($request);
-        if ($check instanceof JsonResponse) {
+        if ($check = $this->accessCheck($request)) {
             return $check;
         }
 
-        $objItem = Portfolio::findByIdOrSlug($id, ['eager' => true]);
+        $objItem = Portfolio::findByIdOrSlug($id) ?? PortfolioL10n::findByIdOrSlug($id)?->getRelated('pid');
 
-        if (null === $objItem) {
-            $objL10nItem = PortfolioL10n::findByIdOrSlug($id);
-
-            if ($objL10nItem) {
-                $objItem = $objL10nItem->getRelated('pid');
-            }
+        if (!$objItem instanceof Portfolio) {
+            return new JsonResponse('{"error":"404 : Item not found"}', Response::HTTP_NOT_FOUND, [], true);
         }
 
-        $locale = $request->query->get('lang') ?: $GLOBALS['TL_LANGUAGE'];
-
-        if ($objItem instanceof Portfolio) {
-            if ($objItem->published) {
-                $return = $this->prepareItem($objItem, $locale);
-
-                return new JsonResponse($return, Response::HTTP_OK);
-            }
-
+        if (!$objItem->isPublished()) {
             return new JsonResponse('{"error":"403 : Item not published"}', Response::HTTP_FORBIDDEN, [], true);
         }
 
-        return new JsonResponse('{"error":"404 : Item not found"}', Response::HTTP_NOT_FOUND, [], true);
+        return new JsonResponse($this->prepareItem($objItem, $this->getLocale($request)), Response::HTTP_OK);
     }
 
     protected function getList(Request $request): JsonResponse
     {
-        $check = $this->accessCheck($request);
-
-        if ($check instanceof JsonResponse) {
+        if ($check = $this->accessCheck($request)) {
             return $check;
         }
 
-        $params = $request->query->all();
-        $locale = $request->query->get('lang') ?: $GLOBALS['TL_LANGUAGE'];
-
-        if (!is_iterable($params['pid'])) {
-            return new JsonResponse('{"error":"Give at least one category : ?pid[]=1&pid[]=2"}', Response::HTTP_NOT_ACCEPTABLE, [], true);
+        if (null === ($config = $this->getItemsConfig($request))) {
+            return $this->missingPidResponse();
         }
 
-        unset($params['key']);
-        unset($params['lang']);
-
-        $limit = $request->query->get('limit') ?: 30;
-        $offset = $request->query->get('offset') ?: 0;
-        $options = $request->query->all('options') ?: [];
-
-        unset($params['limit']);
-        unset($params['offset']);
-        unset($params['options']);
-
-        if (!array_key_exists('published', $params)) {
-            $params['published'] = 1;
-        }
+        $limit = min(max((int) $request->query->get('limit', 30), 1), self::MAX_LIMIT);
+        $offset = max((int) $request->query->get('offset', 0), 0);
+        $options = $this->getItemsOptions($request->query->all('options'));
+        $locale = $this->getLocale($request);
 
         $items = [];
-
-        // Allow people to choose order direction
-        if(array_key_exists('order', $options) && false !== strpos($options['order'], "-")) {
-            $chunks = explode("-", $options['order']);
-            $options['order'] = urldecode($chunks[0]) . ' ' . strtoupper($chunks[1]);
-        } else if (array_key_exists('order', $options)) {
-            $options['order'] = urldecode($options['order']) . ' DESC';
-        }
-
-        $objItems = Portfolio::findItems($params, $limit, $offset, $options);
+        $objItems = Portfolio::findItems($config, $limit, $offset, $options);
 
         if ($objItems instanceof Collection) {
             while ($objItems->next()) {
@@ -442,118 +373,148 @@ class ApiController
         return new JsonResponse(null, Response::HTTP_NOT_FOUND);
     }
 
-    protected function prepareItem(Portfolio $item, string $locale = null): ?array
+    /**
+     * Build the query config from the request, only with allowed criterias.
+     * Return null if no category was given.
+     */
+    protected function getItemsConfig(Request $request): ?array
     {
-        // Return null if the item is not published
-        if ('' === $item->published) {
+        $params = $request->query->all();
+
+        if (!isset($params['pid']) || [] === (array) $params['pid']) {
             return null;
         }
 
-        $this->service->load($item, $locale);
-        $data = $this->service->getFields();
+        $allowed = array_merge(Portfolio::getFilterableFields(), ['search', 'language']);
+        $config = array_intersect_key($params, array_flip($allowed));
+        $config['pid'] = (array) $params['pid'];
+
+        // Never expose unpublished items
+        $config['published'] = 1;
+
+        return $config;
+    }
+
+    /**
+     * Only allow ordering / grouping on existing columns.
+     */
+    protected function getItemsOptions(array $options): array
+    {
+        Controller::loadDataContainer(Portfolio::getTable());
+
+        $fields = array_keys($GLOBALS['TL_DCA'][Portfolio::getTable()]['fields'] ?? []);
+        $return = [];
+
+        if (\is_string($options['order'] ?? null)) {
+            [$column, $direction] = explode('-', urldecode($options['order']), 2) + [1 => 'DESC'];
+            $direction = strtoupper($direction);
+
+            if (\in_array($column, $fields, true) && \in_array($direction, ['ASC', 'DESC'], true)) {
+                $return['order'] = Portfolio::getTable().'.'.$column.' '.$direction;
+            }
+        }
+
+        if (\is_string($options['group'] ?? null) && \in_array($options['group'], $fields, true)) {
+            $return['group'] = Portfolio::getTable().'.'.$options['group'];
+        }
+
+        return $return;
+    }
+
+    protected function prepareItem(Portfolio $item, ?string $locale = null): ?array
+    {
+        // Return null if the item is not published
+        if (!$item->isPublished()) {
+            return null;
+        }
+
+        $service = $this->service->withItem($item, $locale);
+        $data = $service->getFields();
         $base = Environment::get('base');
 
         // Adjustement based on type
-        foreach ($data as $col => &$value) {
-            $config = $this->service->getDca($col);
+        foreach ($data as $col => $value) {
+            // Skip computed keys, like the "_raw" ones
+            $config = $GLOBALS['TL_DCA'][Portfolio::getTable()]['fields'][$col] ?? [];
 
-            if (!array_key_exists('inputType', $config)) {
+            // For files & folders we need to transform relative paths into absolutes
+            if ('fileTree' !== ($config['inputType'] ?? null) || !\is_array($value)) {
                 continue;
             }
 
-            switch ($config['inputType']) {
-                // For files & folders we need to transform relative paths
-                // into absolutes
-                case 'fileTree':
-                    // Adjust if the field is single / multiple
-                    if (
-                        array_key_exists('eval', $config) && 
-                        array_key_exists('multiple', $config['eval']) &&
-                        true === $config['eval']['multiple']
-                    ) {
-                        foreach ($value as &$f) {
-                            if (!array_key_exists('path', $f)) {
-                                continue;
-                            }
-
-                            $f['path'] = Environment::get('base') . $f['path'];
-                            $f['fromApi'] = true;
-                        }
-                    } else {
-                        if (!array_key_exists('path', $value)) {
-                            continue 2;
-                        }
-
-                        $value['path'] = Environment::get('base') . $value['path'];
-                        $value['fromApi'] = true;
+            if (true === ($config['eval']['multiple'] ?? false)) {
+                foreach ($value as $k => $f) {
+                    if (\is_array($f) && \array_key_exists('path', $f)) {
+                        $value[$k]['path'] = $base.$f['path'];
+                        $value[$k]['fromApi'] = true;
                     }
-
-                    break;
-                
-                default:
-                    // Do nothing
-                    break;
+                }
+            } elseif (\array_key_exists('path', $value)) {
+                $value['path'] = $base.$value['path'];
+                $value['fromApi'] = true;
             }
+
+            $data[$col] = $value;
         }
 
-        // Adjustement based on field
-        foreach ($data as $col => &$value) {
-            switch ($col) {
-                // Serialized values
-                case 'size':
-                case 'imagemargin':
-                    if ($value) {
-                        $value = StringUtil::deserialize($value);
-                    }
-
-                    break;
-
-                // For pid, we shoud retrieve all data from parent
-                case 'pid':
-                    $data['pid_data'] = $item->getRelated($col)->row();
-                    break;
-                
-                default:
-                    // Do nothing
-                    break;
-            }
+        // Serialized values
+        if (!empty($data['size']) && \is_string($data['size'])) {
+            $data['size'] = StringUtil::deserialize($data['size']);
         }
+
+        // For pid, we shoud retrieve all data from parent
+        $data['pid_data'] = $item->getRelated('pid')?->row();
 
         // Retrieve item content
-        $data['content_b64'] = base64_encode($this->service->getContent());
+        $data['content_b64'] = base64_encode($service->getContent());
 
         return $data;
     }
 
-    protected function prepareAttribute(PortfolioFeedAttribute $attr): array 
+    protected function prepareAttribute(PortfolioFeedAttribute $attr): array
     {
         $item = $attr->row();
 
         Controller::loadDataContainer('tl_wem_portfolio');
-        $item['dcaConfig'] = $GLOBALS['TL_DCA']['tl_wem_portfolio']['fields'][$attr->name];
+        $item['dcaConfig'] = $GLOBALS['TL_DCA']['tl_wem_portfolio']['fields'][$attr->name] ?? null;
 
         return $item;
     }
 
+    private function getLocale(Request $request): string
+    {
+        return (string) ($request->query->get('lang') ?: $request->getLocale());
+    }
+
+    private function missingPidResponse(): JsonResponse
+    {
+        return new JsonResponse('{"error":"Give at least one category : ?pid[]=1&pid[]=2"}', Response::HTTP_NOT_ACCEPTABLE, [], true);
+    }
+
     private function accessCheck(Request $request): ?JsonResponse
     {
-        if (!$this->apiKey) {
+        $this->framework->initialize();
+
+        $apiKey = Config::get('portfolioApiKey') ? $this->encryption->decrypt_b64((string) Config::get('portfolioApiKey')) : null;
+
+        if (!$apiKey) {
             return new JsonResponse('{"error":"No API KEY Provided"}', Response::HTTP_SERVICE_UNAVAILABLE, [], true);
         }
 
-        if ($request->headers->get('HTTP_PORTFOLIO_API_KEY')) {
-            $token = $request->headers->get('HTTP_PORTFOLIO_API_KEY');
-        } elseif ($request->query->get('key')) {
-            $token = $request->query->get('key');
-        } else {
-            return new JsonResponse('{"error":"Forbidden Access no token : please provide &key=APIKEY in request OR HTTP_PORTFOLIO_API_KEY in headers"}', Response::HTTP_FORBIDDEN, [], true);
+        // "Http-Portfolio-Api-Key" is the header name previous versions were expecting
+        $token = $request->headers->get(self::API_KEY_HEADER)
+            ?? $request->headers->get('Http-Portfolio-Api-Key')
+            ?? $request->query->get('key');
+
+        if (null === $token) {
+            return new JsonResponse(\sprintf('{"error":"Forbidden Access no token : please provide the %s header"}', self::API_KEY_HEADER), Response::HTTP_FORBIDDEN, [], true);
         }
 
         if ('' === $token) {
             return new JsonResponse('{"error":"Bad Request empty token"}', Response::HTTP_BAD_REQUEST, [], true);
         }
 
-        if ($this->apiKey !== $token) {
+        if (!hash_equals($apiKey, (string) $token)) {
             return new JsonResponse('{"error":"Forbidden Access bad token"}', Response::HTTP_FORBIDDEN, [], true);
         }
 

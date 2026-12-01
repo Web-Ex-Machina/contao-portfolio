@@ -16,6 +16,7 @@ namespace WEM\PortfolioBundle\EventListener\DataContainer\Portfolio;
 
 use Contao\Controller;
 use Contao\CoreBundle\DependencyInjection\Attribute\AsHook;
+use Contao\CoreBundle\Monolog\ContaoContext;
 use Psr\Log\LoggerInterface;
 use WEM\PortfolioBundle\DataContainer\PortfolioContainer;
 use WEM\PortfolioBundle\Model\PortfolioFeedAttribute;
@@ -23,15 +24,13 @@ use WEM\UtilsBundle\Classes\StringUtil;
 
 class LoadDataContainerListener
 {
-    private LoggerInterface $logger;
-
-    public function __construct(LoggerInterface $logger)
-    {
-        $this->logger = $logger;
+    public function __construct(
+        private readonly LoggerInterface $logger,
+    ) {
     }
 
     #[AsHook('loadDataContainer', priority: 100)]
-    public function addAttributesToPortfolioDca($strTable): void
+    public function addAttributesToPortfolioDca(string $strTable): void
     {
         try {
             if ('tl_wem_portfolio' === $strTable || 'tl_wem_portfolio_l10n' === $strTable) {
@@ -42,7 +41,7 @@ class LoadDataContainerListener
                     return;
                 }
 
-                if ('tl_wem_portfolio_l10n' === $strTable && null === $GLOBALS['TL_DCA']['tl_wem_portfolio']) {
+                if ('tl_wem_portfolio_l10n' === $strTable && !isset($GLOBALS['TL_DCA']['tl_wem_portfolio'])) {
                     Controller::loadDataContainer('tl_wem_portfolio');
                 }
 
@@ -57,31 +56,34 @@ class LoadDataContainerListener
                 }
             }
         } catch (\Exception $exception) {
-            $this->logger->log('ERROR', \sprintf('An error occured: %s | %s', $exception->getMessage(), $exception->getTraceAsString()), ['WEM_PORTFOLIO']);
+            $this->logger->error(
+                \sprintf('Portfolio attributes could not be added to the %s DCA: %s', $strTable, $exception->getMessage()),
+                ['contao' => new ContaoContext(__METHOD__, ContaoContext::ERROR), 'exception' => $exception],
+            );
         }
     }
 
     protected function parseDcaAttribute(array $row, PortfolioFeedAttribute $model, string $strTable): array
     {
         // Generic data
+        // The SQL definitions must not depend on the current language (or contao:migrate would always find differences),
+        // so the localized default values are only set as DCA defaults.
         $data = [
             'label' => [0 => $model->getL10nLabel('label') ?: $row['name']],
             'name' => $row['name'],
             'inputType' => $row['type'],
             'eval' => ['wemIsAttribute' => true, 'wemAttributeConfig' => $model->id],
-            'sql' => ['name' => $row['name']],
+            'sql' => 'text NULL',
         ];
 
         // Default settings
         if (\array_key_exists('default', $row)) {
             $data['default'] = $row['default'];
-            $data['sql']['default'] = $row['default'];
         }
 
         // Maxlength settings
         if ($row['maxlength']) {
             $data['eval']['maxlength'] = (int) $row['maxlength'];
-            $data['sql']['length'] = (int) $row['maxlength'];
         }
 
         // Available for filters settings
@@ -116,9 +118,8 @@ class LoadDataContainerListener
 
         switch ($row['type']) {
             case 'text':
-                $val = $row['value'] ? $model->getL10nLabel('value') : '';
-                $data['default'] = $val;
-                $data['sql'] = sprintf("varchar(255) NOT NULL default '%s'", $val);
+                $data['default'] = $row['value'] ? $model->getL10nLabel('value') : '';
+                $data['sql'] = "varchar(255) NOT NULL default ''";
                 break;
 
             case 'textarea':
@@ -147,18 +148,11 @@ class LoadDataContainerListener
                 }
 
                 // Options
-                $options = StringUtil::deserialize($model->getL10nLabel('options'));
-                if (null !== $options) {                  
+                $options = StringUtil::deserialize($model->getL10nLabel('options'), true);
+                if ([] !== $options) {
                     // Options might already exist so to avoid option to be erased, we will "concatenate" every options 
                     // from attributes. This should be improved by restrict attributes to their parent feed. 
-                    if (
-                        array_key_exists($row['name'], $GLOBALS['TL_DCA'][$strTable]['fields'])
-                        && array_key_exists('options', $GLOBALS['TL_DCA'][$strTable]['fields'][$row['name']])
-                    ) {
-                        $data['options'] = $GLOBALS['TL_DCA']['tl_wem_portfolio']['fields'][$row['name']]['options'];
-                    } else {
-                        $data['options'] = [];
-                    }
+                    $data['options'] = $GLOBALS['TL_DCA'][$strTable]['fields'][$row['name']]['options'] ?? [];
 
                     $blnIsGroup = false;
                     $blnIsChild = true;
@@ -182,8 +176,7 @@ class LoadDataContainerListener
                         }
 
                         if (\array_key_exists('default', $o) && 1 === (int) $o['default']) {
-                            $data['default'] = $o['default'];
-                            $data['sql'] = sprintf("varchar(255) NOT NULL default '%s'", $o['default']);
+                            $data['default'] = $o['value'];
                         }
                     }
                 }

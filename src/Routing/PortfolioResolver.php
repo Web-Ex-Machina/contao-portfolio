@@ -7,10 +7,10 @@ namespace WEM\PortfolioBundle\Routing;
 use Contao\CoreBundle\Framework\ContaoFramework;
 use Contao\CoreBundle\Routing\Content\ContentUrlResolverInterface;
 use Contao\CoreBundle\Routing\Content\ContentUrlResult;
+use Contao\CoreBundle\Util\LocaleUtil;
 use Contao\PageModel;
-use Contao\System;
-use Terminal42\ChangeLanguage\PageFinder;
 use Symfony\Component\HttpFoundation\RequestStack;
+use Terminal42\ChangeLanguage\PageFinder;
 use WEM\PortfolioBundle\Model\Portfolio;
 use WEM\PortfolioBundle\Model\PortfolioFeed;
 use WEM\PortfolioBundle\Service\PortfolioService;
@@ -20,7 +20,7 @@ class PortfolioResolver implements ContentUrlResolverInterface
     public function __construct(
         private readonly ContaoFramework $framework,
         private readonly RequestStack $requestStack,
-        private readonly PortfolioService $service
+        private readonly PortfolioService $service,
     ) {
     }
 
@@ -32,17 +32,16 @@ class PortfolioResolver implements ContentUrlResolverInterface
 
         $pageAdapter = $this->framework->getAdapter(PageModel::class);
         $archiveAdapter = $this->framework->getAdapter(PortfolioFeed::class);
-        $locale = $this->requestStack->getCurrentRequest()->getLocale();
 
-        $objMaster = $pageAdapter->findById((int) $archiveAdapter->findById($content->pid)?->jumpTo);
-        
-        if ($objMaster) {
-            $objTarget = (new PageFinder())->findAssociatedForLanguage($objMaster, $locale);
-        } else {
-            $objTarget = $objMaster;
+        $objTarget = $pageAdapter->findPublishedById((int) $archiveAdapter->findById($content->pid)?->jumpTo);
+
+        // Link to the page of the current language, if any (there is no request in CLI)
+        $locale = $this->requestStack->getCurrentRequest()?->getLocale();
+
+        if ($objTarget && $locale) {
+            $objTarget = (new PageFinder())->findAssociatedForLanguage($objTarget, $locale);
         }
 
-        // Link to the default page
         return ContentUrlResult::resolve($objTarget);
     }
 
@@ -52,12 +51,14 @@ class PortfolioResolver implements ContentUrlResolverInterface
             return [];
         }
 
-        $this->service->load($content);
+        // Use the slug of the target page language
+        $locale = $pageModel->language ? LocaleUtil::formatAsLocale($pageModel->language) : null;
+        $slug = $this->service->withItem($content, $locale)->getField('slug');
 
         $params = \sprintf(
             '/category/%s/item/%s',
-            $content->getRelated('pid')->alias,
-            $this->service->getField('slug') ?: $content->id,
+            $content->getRelated('pid')?->alias,
+            $slug ?: $content->id,
         );
 
         return ['parameters' => $params];

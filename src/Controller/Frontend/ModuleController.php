@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /**
  * Contao Portfolio for Contao Open Source CMS
- * Copyright (c) 2015-2024 Web ex Machina
+ * Copyright (c) 2015-2025 Web ex Machina
  *
  * @category ContaoBundle
  * @package  Web-Ex-Machina/contao-portfolio
@@ -14,50 +14,62 @@ declare(strict_types=1);
 
 namespace WEM\PortfolioBundle\Controller\Frontend;
 
-use Contao\Config;
 use Contao\ContentModel;
 use Contao\CoreBundle\Controller\FrontendModule\AbstractFrontendModuleController;
-use Contao\Environment;
-use Contao\FilesModel;
-use Contao\Frontend;
+use Contao\CoreBundle\Exception\ForwardPageNotFoundException;
+use Contao\CoreBundle\Image\Studio\Studio;
 use Contao\FrontendTemplate;
-use Contao\Input;
 use Contao\Model\Collection;
-use Contao\Module;
 use Contao\ModuleModel;
-use Contao\System;
-use Terminal42\ChangeLanguage\PageFinder;
-use Symfony\Component\HttpFoundation\RequestStack;
-use WEM\PortfolioBundle\Model\Content;
+use Contao\StringUtil;
 use WEM\PortfolioBundle\Model\Portfolio;
-use WEM\PortfolioBundle\Model\PortfolioFeed;
 use WEM\PortfolioBundle\Service\PortfolioService;
 use WEM\PortfolioBundle\Wrapper\PortfolioApi;
 use WEM\UtilsBundle\Classes\Encryption;
-use WEM\UtilsBundle\Classes\StringUtil;
 
-/**
- * Common functions for job portfolios modules.
- *
- * @author Web ex Machina <https://www.webexmachina.fr>
- */
 abstract class ModuleController extends AbstractFrontendModuleController
 {
-    protected Encryption $encrypt;
     protected ModuleModel $model;
-    protected PortfolioService $service;
-    protected RequestStack $request;
 
-    public function __construct() {
-        $this->encrypt = System::getContainer()->get('wem.encryption_util');
-        $this->service = System::getContainer()->get('wem.portfolio.service.portfolio');
-        $this->request = System::getContainer()->get('request_stack');
+    /**
+     * True if the items come from a remote portfolio API.
+     */
+    protected bool $isRemote = false;
+
+    /**
+     * Feeds the module is restricted to.
+     *
+     * @var array<int|string>
+     */
+    protected array $feeds = [];
+
+    /**
+     * Items query config.
+     */
+    protected array $config = [];
+
+    /**
+     * Items query options.
+     */
+    protected array $options = [];
+
+    protected ?int $limit = null;
+
+    protected int $offset = 0;
+
+    public static function getSubscribedServices(): array
+    {
+        $services = parent::getSubscribedServices();
+
+        $services['wem.encryption_util'] = Encryption::class;
+        $services['wem.portfolio.service.portfolio'] = PortfolioService::class;
+        $services['contao.image.studio'] = Studio::class;
+
+        return $services;
     }
 
     /**
-     * Parse one or more items and return them as array.
-     *
-     * @throws \Exception
+     * Parse multiple items.
      */
     protected function parsePortfolios(Collection $objItems, bool $blnAddArchive = false): array
     {
@@ -70,9 +82,7 @@ abstract class ModuleController extends AbstractFrontendModuleController
         $count = 0;
         $arrArticles = [];
 
-        while ($objItems->next()) {
-            $objItem = $objItems->current();
-
+        foreach ($objItems as $objItem) {
             $arrArticles[] = $this->parsePortfolio($objItem, $blnAddArchive, ((1 === ++$count) ? ' first' : '').(($count === $limit) ? ' last' : '').((0 === ($count % 2)) ? ' odd' : ' even'), $count);
         }
 
@@ -80,18 +90,16 @@ abstract class ModuleController extends AbstractFrontendModuleController
     }
 
     /**
-     * Parse an item and return it as string.
-     *
-     * @throws \Exception
+     * Parse an item.
      */
     protected function parsePortfolio(Portfolio $objItem, bool $blnAddArchive = false, string $strClass = '', int $intCount = 0): string
     {
-        $this->service->load($objItem);
+        $service = $this->getPortfolioService()->withItem($objItem, null, $this->isRemote);
 
-        $objTemplate = new FrontendTemplate($this->model->wem_portfolio_template);
-        $objTemplate->setData($this->service->getFields());
+        $objTemplate = new FrontendTemplate($this->model->wem_portfolio_template ?: 'wem_portfolio_item_default');
+        $objTemplate->setData($service->getFields());
 
-        if ('' !== $objItem->cssClass) {
+        if ($objItem->cssClass) {
             $strClass = ' '.$objItem->cssClass.$strClass;
         }
 
@@ -106,52 +114,49 @@ abstract class ModuleController extends AbstractFrontendModuleController
         // Retrieve item teaser
         if ($objItem->teaser) {
             $objTemplate->hasTeaser = true;
-            $objTemplate->teaser = strip_tags($this->service->getField('teaser'));
+            $objTemplate->teaser = strip_tags((string) $service->getField('teaser'));
         }
 
         // Parse the URL if we have a jumpTo configured
-        if ($objItem->getRelated('pid')->jumpTo) {
-            $objTemplate->jumpTo = $this->service->getUrl();
+        if ($objItem->getRelated('pid')?->jumpTo) {
+            try {
+                $objTemplate->jumpTo = $service->getUrl();
+            } catch (ForwardPageNotFoundException) {
+                // The target page is not published
+            }
         }
 
         // Add an image
-        if ($objItem->singleSRC) {
-            $file = $this->service->getField('singleSRC');
+        if ($objItem->singleSRC && \is_array($file = $service->getField('singleSRC'))) {
+            $figureBuilder = $this->container->get('contao.image.studio')->createFigureBuilder();
 
-            if (array_key_exists('fromApi', $file)) {
-                $figure = System::getContainer()
-                    ->get('contao.image.studio')
-                    ->createFigureBuilder()
-                    ->fromUrl($file['path'])
-                    ->setSize($objItem->size)
-                    ->enableLightbox((bool) $objItem->fullsize)
-                    ->buildIfResourceExists()
-                ;
+            // Remote files are not local resources, so they cannot be resized
+            if (\array_key_exists('fromApi', $file)) {
+                $src = StringUtil::specialcharsUrl($file['path']);
+
+                $objTemplate->addImage = true;
+                $objTemplate->picture = ['img' => ['src' => $src, 'srcset' => $src], 'sources' => [], 'alt' => StringUtil::specialchars((string) $objItem->alt)];
             } else {
-               $figure = System::getContainer()
-                    ->get('contao.image.studio')
-                    ->createFigureBuilder()
+                $figure = $figureBuilder
                     ->fromPath($file['path'])
                     ->setSize($objItem->size)
                     ->enableLightbox((bool) $objItem->fullsize)
                     ->buildIfResourceExists()
                 ;
-            }
 
-            if (null !== $figure) {
-                $figure->applyLegacyTemplateData($objTemplate, $objItem->imagemargin, $objItem->floating);
+                $figure?->applyLegacyTemplateData($objTemplate, null, $objItem->floating);
             }
 
             // Send also the data for flexible behavior
             $objTemplate->singleSRC = $file;
         }
 
-        // Retrieve item content
+        // Retrieve item content (rendered last, as content elements can render other items)
         if ($objItem->content_b64) {
-            $objTemplate->text = base64_decode($objItem->content_b64);
-            $objTemplate->hasText = true;
+            $objTemplate->text = base64_decode((string) $objItem->content_b64, true) ?: '';
+            $objTemplate->hasText = '' !== $objTemplate->text;
         } else {
-            $objTemplate->text = $this->service->getContent();
+            $objTemplate->text = $service->getContent();
             $objTemplate->hasText = static fn (): bool => ContentModel::countPublishedByPidAndTable($objItem->id, 'tl_wem_portfolio') > 0;
         }
 
@@ -160,22 +165,27 @@ abstract class ModuleController extends AbstractFrontendModuleController
 
     protected function getFeeds(): array
     {
-        return StringUtil::deserialize($this->model->wem_portfolio_feeds);
+        return StringUtil::deserialize($this->model->wem_portfolio_feeds, true);
     }
 
-    protected function countItems(): int
+    protected function countItems(?array $config = null): int
     {
-        return Portfolio::countItems($this->config);
+        return Portfolio::countItems($config ?? $this->config);
     }
 
-    protected function findItems(): Collection
+    protected function findItems(): ?Collection
     {
-        return Portfolio::findItems($this->config, (int) $this->limit ?: 0, (int) $this->offset ?: 0, $this->options);
+        return Portfolio::findItems($this->config, (int) $this->limit, $this->offset, $this->options);
+    }
+
+    protected function getPortfolioService(): PortfolioService
+    {
+        return $this->container->get('wem.portfolio.service.portfolio');
     }
 
     protected function getApi(): ?PortfolioApi
     {
-        if (!$this->model) {
+        if (!isset($this->model)) {
             return null;
         }
 
@@ -183,9 +193,18 @@ abstract class ModuleController extends AbstractFrontendModuleController
             return null;
         }
 
+        // Values are stored encrypted
         return new PortfolioApi(
-            $this->encrypt->decrypt_b64($this->model->wem_portfolio_remote_url),
-            $this->encrypt->decrypt_b64($this->model->wem_portfolio_remote_apikey),
+            (string) $this->container->get('wem.encryption_util')->decrypt_b64($this->model->wem_portfolio_remote_url),
+            (string) $this->container->get('wem.encryption_util')->decrypt_b64($this->model->wem_portfolio_remote_apikey),
         );
+    }
+
+    /**
+     * Return the API or fail.
+     */
+    protected function requireApi(): PortfolioApi
+    {
+        return $this->getApi() ?? throw new \RuntimeException('The portfolio API is not configured');
     }
 }

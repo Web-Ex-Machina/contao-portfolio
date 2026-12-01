@@ -16,7 +16,7 @@ declare(strict_types=1);
  * Add palettes to tl_module.
  */
 
-use WEM\PortfolioBundle\DataContainer\ModuleContainer;
+use Contao\DataContainer;
 
 $GLOBALS['TL_DCA']['tl_module']['palettes']['__selector__'][] = 'wem_portfolio_addFilters';
 $GLOBALS['TL_DCA']['tl_module']['palettes']['__selector__'][] = 'wem_portfolio_remote_addFilters';
@@ -56,7 +56,6 @@ $GLOBALS['TL_DCA']['tl_module']['palettes']['wem_portfolio_remote_list'] =
     '{title_legend},name,headline,type;
     {config_legend},wem_portfolio_remote_url,wem_portfolio_remote_apikey,wem_portfolio_remote_feeds,wem_portfolio_sort,numberOfItems,perPage,skipFirst;
     {filters_legend},wem_portfolio_remote_addFilters;
-    {constraints_legend},wem_portfolio_addConstraints;
     {template_legend:hide},wem_portfolio_template,customTpl;
     {image_legend:hide},imgSize;
     {protected_legend:hide},protected;
@@ -91,7 +90,7 @@ $GLOBALS['TL_DCA']['tl_module']['fields']['wem_portfolio_sort'] = [
 ];
 $GLOBALS['TL_DCA']['tl_module']['fields']['wem_portfolio_addFilters'] = [
     'exclude' => true,
-    'flag' => 1,
+    'flag' => DataContainer::SORT_INITIAL_LETTER_ASC,
     'inputType' => 'checkbox',
     'eval' => ['submitOnChange' => true, 'doNotCopy' => true, 'tl_class' => 'clr'],
     'sql' => "char(1) NOT NULL default ''",
@@ -104,14 +103,14 @@ $GLOBALS['TL_DCA']['tl_module']['fields']['wem_portfolio_filters'] = [
 ];
 $GLOBALS['TL_DCA']['tl_module']['fields']['wem_portfolio_addSearch'] = [
     'exclude' => true,
-    'flag' => 1,
+    'flag' => DataContainer::SORT_INITIAL_LETTER_ASC,
     'inputType' => 'checkbox',
     'eval' => ['doNotCopy' => true, 'tl_class' => 'clr'],
     'sql' => "char(1) NOT NULL default ''",
 ];
 $GLOBALS['TL_DCA']['tl_module']['fields']['wem_portfolio_hideFiltersWithNoResults'] = [
     'exclude' => true,
-    'flag' => 1,
+    'flag' => DataContainer::SORT_INITIAL_LETTER_ASC,
     'inputType' => 'checkbox',
     'eval' => ['doNotCopy' => true, 'tl_class' => 'clr'],
     'sql' => "char(1) NOT NULL default ''",
@@ -133,7 +132,7 @@ $GLOBALS['TL_DCA']['tl_module']['fields']['wem_portfolio_filters_module'] = [
 ];
 $GLOBALS['TL_DCA']['tl_module']['fields']['wem_portfolio_addConstraints'] = [
     'exclude' => true,
-    'flag' => 1,
+    'flag' => DataContainer::SORT_INITIAL_LETTER_ASC,
     'inputType' => 'checkbox',
     'eval' => ['submitOnChange' => true, 'doNotCopy' => true, 'tl_class' => 'clr'],
     'sql' => "char(1) NOT NULL default ''",
@@ -158,7 +157,7 @@ $GLOBALS['TL_DCA']['tl_module']['fields']['wem_portfolio_remote_url'] = [
 ];
 $GLOBALS['TL_DCA']['tl_module']['fields']['wem_portfolio_remote_addFilters'] = [
     'exclude' => true,
-    'flag' => 1,
+    'flag' => DataContainer::SORT_INITIAL_LETTER_ASC,
     'inputType' => 'checkbox',
     'eval' => ['submitOnChange' => true, 'doNotCopy' => true, 'tl_class' => 'clr'],
     'sql' => "char(1) NOT NULL default ''",

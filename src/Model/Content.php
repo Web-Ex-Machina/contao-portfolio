@@ -15,7 +15,6 @@ declare(strict_types=1);
 namespace WEM\PortfolioBundle\Model;
 
 use Contao\Date;
-use Contao\System;
 use WEM\UtilsBundle\Model\Model;
 
 class Content extends Model

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /**
  * Contao Portfolio for Contao Open Source CMS
- * Copyright (c) 2015-2024 Web ex Machina
+ * Copyright (c) 2015-2025 Web ex Machina
  *
  * @category ContaoBundle
  * @package  Web-Ex-Machina/contao-portfolio
@@ -14,25 +14,13 @@ declare(strict_types=1);
 
 namespace WEM\PortfolioBundle\Controller\Frontend;
 
-use Contao\Controller;
 use Contao\CoreBundle\DependencyInjection\Attribute\AsFrontendModule;
-use Contao\CoreBundle\Routing\ContentUrlGenerator;
-use Contao\Environment;
-use Contao\Input;
 use Contao\Model\Collection;
-use Contao\ModuleModel;
-use Contao\PageModel;
-use Contao\Template;
-use Exception;
-use Symfony\Component\HttpFoundation\Request;
-use Symfony\Component\HttpFoundation\Response;
-use WEM\PortfolioBundle\Model\Portfolio;
-use WEM\PortfolioBundle\Model\PortfolioFeed;
 use WEM\PortfolioBundle\Model\PortfolioFeedAttribute;
 use WEM\UtilsBundle\Classes\StringUtil;
 
 #[AsFrontendModule(
-    RemoteFiltersModuleController::TYPE, 
+    RemoteFiltersModuleController::TYPE,
     category: 'wem_portfolio',
     template: 'mod_wem_portfolio_filters'
 )]
@@ -40,24 +28,18 @@ class RemoteFiltersModuleController extends FiltersModuleController
 {
     public const TYPE = 'wem_portfolio_remote_filters';
 
-    /**
-     * List filters.
-     *
-     * @var array<string>
-     */
-    protected $filters = [];
+    protected bool $isRemote = true;
 
     /**
-     * List attributes.
+     * Remote attributes, to avoid API calls.
      *
-     * @var array<string>
+     * @var array<string, PortfolioFeedAttribute|null>
      */
-    protected $attributes = [];
+    protected array $attributes = [];
 
-    public function __construct(
-        private readonly ContentUrlGenerator $contentUrlGenerator
-    ) {
-        parent::__construct($contentUrlGenerator);
+    protected function getFeeds(): array
+    {
+        return StringUtil::deserialize($this->model->wem_portfolio_remote_feeds, true);
     }
 
     /**
@@ -65,48 +47,44 @@ class RemoteFiltersModuleController extends FiltersModuleController
      */
     protected function getFilters(): array
     {
-        return StringUtil::deserialize($this->model->wem_portfolio_remote_filters);
+        return StringUtil::deserialize($this->model->wem_portfolio_remote_filters, true);
     }
 
     /**
      * Retrieve a specific filter
      */
-    protected function getFilter(string $f): PortfolioFeedAttribute
+    protected function getFilter(string $f): ?PortfolioFeedAttribute
     {
-        $api = $this->getApi();
-        
-        if (null === $api) {
-            throw new Exception("The API is not reachable");
+        if (!\array_key_exists($f, $this->attributes)) {
+            $attributes = $this->requireApi()->searchAttributes(['pid' => $this->config['pid'], 'name' => $f]);
+            $this->attributes[$f] = $attributes->count() > 0 ? $attributes->current() : null;
         }
 
-        $attributes = $api->searchAttributes(['pid' => $this->config['pid'], 'name' => $f]);
-
-        if (!$attributes) {
-            throw new Exception(\sprintf("Filter %s not found", $f));
-        }
-
-        $attr = $attributes->current();
-
-        // Store attribute to avoid API calls
-        $this->attributes[$attr->name] = $attr;
-
-        return $attr;
+        return $this->attributes[$f];
     }
 
     /**
      * Retrieve a specific filter config
      */
-    protected function getFilterConfig(string $f): array
+    protected function getFilterConfig(string $f): ?array
     {
-        return $this->attributes[$f]->dcaConfig;
+        $config = $this->getFilter($f)?->dcaConfig;
+
+        return \is_array($config) ? $config : null;
     }
 
     /**
      * Retrieve filter options
      */
-    protected function getFilterOptions(string $f): Collection
+    protected function getFilterOptions(string $f): ?Collection
     {
-        return $this->findRemoteOptions($this->baseConfig, $f);
+        $config = $this->baseConfig;
+        $config['options'] = [
+            'order' => $f.'-asc',
+            'group' => $f,
+        ];
+
+        return $this->requireApi()->getItems($config);
     }
 
     /**
@@ -114,7 +92,7 @@ class RemoteFiltersModuleController extends FiltersModuleController
      */
     protected function getFilterLabel(PortfolioFeedAttribute $attr): string
     {
-        return $attr->label;
+        return (string) $attr->label;
     }
 
     /**
@@ -122,22 +100,21 @@ class RemoteFiltersModuleController extends FiltersModuleController
      */
     protected function getFilterSelectOptions(PortfolioFeedAttribute $attr): array
     {
-        return StringUtil::deserialize($attr->options);
+        return StringUtil::deserialize($attr->options, true);
     }
 
-    protected function findRemoteOptions(array $config, string $groupby): Collection
+    protected function countItems(?array $config = null): int
     {
-        $api = $this->getApi();
-        
-        if (null === $api) {
-            throw new Exception("The API is not reachable");
+        return $this->requireApi()->countItems($config ?? $this->config);
+    }
+
+    protected function shouldBeSkipped(array $criteria, bool $notEmpty = false): bool
+    {
+        // Raw SQL criterias cannot be sent to the API
+        if ($notEmpty) {
+            return false;
         }
 
-        $config['options'] = [
-            'order' => $groupby . '-asc',
-            'group' => $groupby,
-        ];
-
-        return $api->getItems($config);
+        return parent::shouldBeSkipped($criteria, $notEmpty);
     }
 }
